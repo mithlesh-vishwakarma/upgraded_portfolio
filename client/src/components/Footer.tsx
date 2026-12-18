@@ -30,41 +30,13 @@ const Footer = () => {
               Services
             </h4>
             <ul className="space-y-2 text-xs text-gray-300">
-              <li>
-                <Link to="/web-development" className="hover:text-yellow-400 transition-colors">
-                  Custom Web Development
-                </Link>
-              </li>
-              <li>
-                <Link to="/saas-development" className="hover:text-yellow-400 transition-colors">
-                  SaaS Product Development
-                </Link>
-              </li>
-              <li>
-                <Link to="/ai-agent-development" className="hover:text-yellow-400 transition-colors">
-                  AI Agent Development
-                </Link>
-              </li>
-              <li>
-                <Link to="/shopify-development" className="hover:text-yellow-400 transition-colors">
-                  Shopify Development
-                </Link>
-              </li>
-              <li>
-                <Link to="/ecommerce-development" className="hover:text-yellow-400 transition-colors">
-                  E-Commerce Development
-                </Link>
-              </li>
-              <li>
-                <Link to="/web-app-development" className="hover:text-yellow-400 transition-colors">
-                  Custom Web Applications
-                </Link>
-              </li>
-              <li>
-                <Link to="/android-app-development" className="hover:text-yellow-400 transition-colors">
-                  Android App Development
-                </Link>
-              </li>
+              <li>Custom Web Development</li>
+              <li>SaaS Product Development</li>
+              <li>AI Agent Development</li>
+              <li>Shopify Development</li>
+              <li>E-Commerce Development</li>
+              <li>Custom Web Applications</li>
+              <li>Android App Development</li>
             </ul>
           </div>
 
@@ -87,11 +59,6 @@ const Footer = () => {
               <li>
                 <Link to="/projects" className="hover:text-yellow-400 transition-colors">
                   Project Gallery
-                </Link>
-              </li>
-              <li>
-                <Link to="/articles" className="hover:text-yellow-400 transition-colors">
-                  Articles &amp; Resources
                 </Link>
               </li>
               <li>
