@@ -1,0 +1,248 @@
+import type { VRM } from "@pixiv/three-vrm";
+import * as THREE from "three";
+import type { CompanionEmotion, VowelViseme } from "./types";
+
+const EMOTION_EXPRESSION_WEIGHTS: Record<CompanionEmotion, Record<string, number>> = {
+  neutral: {},
+  happy: { happy: 0.78, relaxed: 0.25 },
+  excited: { happy: 0.95, "Brows up": 0.6 },
+  sad: { sad: 0.8, "Brows down": 0.35 },
+  angry: { angry: 0.85, "Brows down": 0.75 },
+  surprised: { "Brows up": 0.9, oh: 0.35 },
+  curious: { "Brows up": 0.55, relaxed: 0.3 },
+  confused: { "Brows down": 0.45, sad: 0.25 },
+  thinking: { "Brows down": 0.35, lookUp: 0.45 },
+  laughing: { happy: 1.0, relaxed: 0.5, blink: 0.55 },
+  sleepy: { relaxed: 0.65, blink: 0.6 },
+  blinking: { blink: 1.0 },
+  talking: { relaxed: 0.25 },
+};
+
+const VISEME_EXPRESSIONS: VowelViseme[] = ["aa", "ih", "ou", "ee", "oh"];
+const LOOK_EXPRESSIONS = ["lookUp", "lookDown", "lookLeft", "lookRight"];
+
+/**
+ * Controls Tufrilla's VRM expressionManager blendshapes, natural blinking,
+ * eye gaze, and subtle head tilt without React re-renders per frame.
+ */
+export class ExpressionController {
+  private vrm: VRM | null = null;
+  private availableExpressions = new Set<string>();
+  private currentWeights = new Map<string, number>();
+  private targetWeights = new Map<string, number>();
+  private activeEmotion: CompanionEmotion = "neutral";
+  private manualOverrides = new Map<string, number>();
+
+  // Blinking state
+  private blinkTimer = 0;
+  private nextBlinkInterval = 3.2;
+  private blinkPhase = 0; // 0 = open, >0 = blinking
+  private isBlinking = false;
+
+  // Lip sync state
+  private mouthWeights: Record<VowelViseme, number> = {
+    aa: 0,
+    ih: 0,
+    ou: 0,
+    ee: 0,
+    oh: 0,
+  };
+
+  // Gaze & head tilt
+  private gazeTarget = new THREE.Vector2(0, 0);
+  private gazeCurrent = new THREE.Vector2(0, 0);
+
+  public attach(vrm: VRM): string[] {
+    this.vrm = vrm;
+    this.availableExpressions.clear();
+    this.currentWeights.clear();
+    this.targetWeights.clear();
+
+    const expressionMap = vrm.expressionManager?.expressionMap;
+    if (expressionMap) {
+      for (const name of Object.keys(expressionMap)) {
+        this.availableExpressions.add(name);
+        this.currentWeights.set(name, 0);
+        this.targetWeights.set(name, 0);
+      }
+    }
+
+    return Array.from(this.availableExpressions);
+  }
+
+  public detach(): void {
+    this.vrm = null;
+    this.availableExpressions.clear();
+    this.currentWeights.clear();
+    this.targetWeights.clear();
+    this.manualOverrides.clear();
+  }
+
+  public getAvailableExpressions(): string[] {
+    return Array.from(this.availableExpressions);
+  }
+
+  public getEmotion(): CompanionEmotion {
+    return this.activeEmotion;
+  }
+
+  public setEmotion(emotion: CompanionEmotion): void {
+    this.activeEmotion = emotion;
+    this.manualOverrides.clear();
+
+    // Reset all non-mouth targets to 0 to prevent conflicting expressions
+    for (const key of this.availableExpressions) {
+      if (!VISEME_EXPRESSIONS.includes(key as VowelViseme)) {
+        this.targetWeights.set(key, 0);
+      }
+    }
+
+    const recipe = EMOTION_EXPRESSION_WEIGHTS[emotion] || {};
+    for (const [rawKey, weight] of Object.entries(recipe)) {
+      const resolved = this.resolveExpressionName(rawKey);
+      if (resolved) {
+        this.targetWeights.set(resolved, THREE.MathUtils.clamp(weight, 0, 1));
+      }
+    }
+  }
+
+  public setExpressionWeight(name: string, weight: number): void {
+    const resolved = this.resolveExpressionName(name);
+    if (!resolved) return;
+    const clamped = THREE.MathUtils.clamp(weight, 0, 1);
+    this.manualOverrides.set(resolved, clamped);
+    this.targetWeights.set(resolved, clamped);
+  }
+
+  public resetExpression(): void {
+    this.activeEmotion = "neutral";
+    this.manualOverrides.clear();
+    for (const key of this.availableExpressions) {
+      if (!VISEME_EXPRESSIONS.includes(key as VowelViseme)) {
+        this.targetWeights.set(key, 0);
+      }
+    }
+  }
+
+  public setMouthVisemes(weights: Partial<Record<VowelViseme, number>>): void {
+    for (const viseme of VISEME_EXPRESSIONS) {
+      this.mouthWeights[viseme] = THREE.MathUtils.clamp(weights[viseme] ?? 0, 0, 1);
+    }
+  }
+
+  public resetMouth(): void {
+    for (const viseme of VISEME_EXPRESSIONS) {
+      this.mouthWeights[viseme] = 0;
+    }
+  }
+
+  public setGaze(x: number, y: number): void {
+    this.gazeTarget.set(
+      THREE.MathUtils.clamp(x, -1, 1),
+      THREE.MathUtils.clamp(y, -1, 1)
+    );
+  }
+
+  private resolveExpressionName(name: string): string | null {
+    if (this.availableExpressions.has(name)) return name;
+    const aliases: Record<string, string[]> = {
+      happy: ["joy", "Joy", "happy"],
+      joy: ["happy", "Joy"],
+      sad: ["sorrow", "Sorrow", "sad"],
+      sorrow: ["sad", "Sorrow"],
+      angry: ["angry", "Angry"],
+      relaxed: ["fun", "Fun", "relaxed"],
+      fun: ["relaxed", "Fun"],
+      blink: ["blink", "Blink"],
+      lookUp: ["lookUp", "lookup", "LookUp"],
+      lookDown: ["lookDown", "lookdown", "LookDown"],
+      lookLeft: ["lookLeft", "lookleft", "LookLeft"],
+      lookRight: ["lookRight", "lookright", "LookRight"],
+      "Brows up": ["Brows up", "browsUp"],
+      "Brows down": ["Brows down", "browsDown"],
+    };
+
+    const candidates = aliases[name] || [name];
+    for (const c of candidates) {
+      if (this.availableExpressions.has(c)) return c;
+    }
+    return null;
+  }
+
+  public update(delta: number, reducedMotion = false): void {
+    if (!this.vrm?.expressionManager) return;
+
+    const clampedDelta = Math.min(delta, 0.05);
+    const lerpSpeed = reducedMotion ? 18 : 10;
+    const alpha = 1 - Math.exp(-lerpSpeed * clampedDelta);
+
+    // 1. Natural blinking (unless sleepy/laughing/blinking overrides it)
+    let autoBlinkWeight = 0;
+    if (!reducedMotion && this.activeEmotion !== "blinking") {
+      this.blinkTimer += clampedDelta;
+      if (!this.isBlinking && this.blinkTimer >= this.nextBlinkInterval) {
+        this.isBlinking = true;
+        this.blinkPhase = 0;
+        this.blinkTimer = 0;
+        this.nextBlinkInterval = 2.4 + Math.random() * 3.5;
+      }
+
+      if (this.isBlinking) {
+        this.blinkPhase += clampedDelta * 8.5;
+        if (this.blinkPhase >= Math.PI) {
+          this.isBlinking = false;
+          autoBlinkWeight = 0;
+        } else {
+          autoBlinkWeight = Math.sin(this.blinkPhase);
+        }
+      }
+    }
+
+    // 2. Smooth gaze (VRM lookAt + LookUp/Down/Left/Right blendshapes)
+    this.gazeCurrent.lerp(this.gazeTarget, 1 - Math.exp(-9 * clampedDelta));
+    if (this.vrm.lookAt) {
+      this.vrm.lookAt.applier?.applyYawPitch(
+        this.gazeCurrent.x * 16,
+        this.gazeCurrent.y * 12
+      );
+    }
+
+    const lookWeights: Record<string, number> = {};
+    const lookRightKey = this.resolveExpressionName("lookRight");
+    const lookLeftKey = this.resolveExpressionName("lookLeft");
+    const lookUpKey = this.resolveExpressionName("lookUp");
+    const lookDownKey = this.resolveExpressionName("lookDown");
+
+    if (lookRightKey) lookWeights[lookRightKey] = Math.max(0, this.gazeCurrent.x) * 0.75;
+    if (lookLeftKey) lookWeights[lookLeftKey] = Math.max(0, -this.gazeCurrent.x) * 0.75;
+    if (lookUpKey) lookWeights[lookUpKey] = Math.max(0, this.gazeCurrent.y) * 0.75;
+    if (lookDownKey) lookWeights[lookDownKey] = Math.max(0, -this.gazeCurrent.y) * 0.75;
+
+    // 3. Apply non-viseme expression weights smoothly
+    const blinkKey = this.resolveExpressionName("blink");
+    for (const name of this.availableExpressions) {
+      if (VISEME_EXPRESSIONS.includes(name as VowelViseme)) {
+        const target = this.mouthWeights[name as VowelViseme] ?? 0;
+        const prev = this.currentWeights.get(name) ?? 0;
+        const next = THREE.MathUtils.lerp(prev, target, 1 - Math.exp(-22 * clampedDelta));
+        this.currentWeights.set(name, next);
+        this.vrm.expressionManager.setValue(name, next);
+        continue;
+      }
+
+      let target = this.targetWeights.get(name) ?? 0;
+      if (LOOK_EXPRESSIONS.some((k) => this.resolveExpressionName(k) === name)) {
+        const gazeVal = lookWeights[name] ?? 0;
+        target = Math.max(target, gazeVal);
+      }
+      if (name === blinkKey && autoBlinkWeight > target) {
+        target = autoBlinkWeight;
+      }
+
+      const prev = this.currentWeights.get(name) ?? 0;
+      const next = THREE.MathUtils.lerp(prev, target, alpha);
+      this.currentWeights.set(name, next);
+      this.vrm.expressionManager.setValue(name, next);
+    }
+  }
+}

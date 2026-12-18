@@ -59,6 +59,8 @@ import { ToastProvider } from "./context/ToastContext";
 import Toast from "./components/Toast";
 import { ConfirmProvider } from "./context/ConfirmContext";
 import { AdminThemeProvider } from "./admin/context/AdminThemeContext";
+import { CharacterProvider } from "./character/CharacterProvider";
+import { CharacterController } from "./character/CharacterController";
 
 const AdminWrapper = ({ children }: { children: React.ReactNode }) => (
   <AdminThemeProvider>
@@ -77,10 +79,12 @@ const AppContent = () => {
       {!isAdminPath && (
         <SplashCursor
           rainbow
-          size={1}
-          force={1}
-          swirl={3}
-          trail={1}
+          intensity={0.35}
+          size={0.55}
+          force={0.55}
+          swirl={2}
+          trail={0.6}
+          glow={0}
           clickSplash
         />
       )}
@@ -140,6 +144,7 @@ const AppContent = () => {
         </Suspense>
       </main>
       {!isAdminPath && <Footer />}
+      {!isAdminPath && <CharacterController />}
       <Toast />
     </div>
   );
@@ -150,7 +155,9 @@ function App() {
     <BrowserRouter>
       <ToastProvider>
         <ConfirmProvider>
-          <AppContent />
+          <CharacterProvider>
+            <AppContent />
+          </CharacterProvider>
         </ConfirmProvider>
       </ToastProvider>
     </BrowserRouter>

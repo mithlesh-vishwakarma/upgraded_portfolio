@@ -127,6 +127,20 @@ const Footer = () => {
           <p>&copy; {new Date().getFullYear()} Mithlesh Vishwakarma (OrdinaryCoder). All rights reserved.</p>
           <p className="mt-2 md:mt-0">Surat, Gujarat, India • Canonical: https://ordinarycoder.com/</p>
         </div>
+
+        {/* 3D Character Attribution */}
+        <div className="pt-3 text-center text-[11px] text-gray-500">
+          <span>3D Character: </span>
+          <a
+            href="https://www.poligonbrain.art/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-gray-400 hover:text-yellow-400 underline underline-offset-2 transition-colors"
+          >
+            Tufrilla by PoligonBrain
+          </a>
+          <span>.</span>
+        </div>
       </div>
     </footer>
   );

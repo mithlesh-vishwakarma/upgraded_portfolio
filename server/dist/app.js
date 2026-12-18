@@ -14,6 +14,7 @@ const experienceRoutes_1 = __importDefault(require("./routes/experienceRoutes"))
 const educationRoutes_1 = __importDefault(require("./routes/educationRoutes"));
 const skillRoutes_1 = __importDefault(require("./routes/skillRoutes"));
 const resumeRoutes_1 = __importDefault(require("./routes/resumeRoutes"));
+const assistantRoutes_1 = __importDefault(require("./routes/assistantRoutes"));
 // Admin-only Accounting module (self-contained under src/accounts)
 const accountsRoutes_1 = __importDefault(require("./accounts/accountsRoutes"));
 dotenv_1.default.config();
@@ -35,6 +36,8 @@ app.use("/skills", skillRoutes_1.default);
 app.use("/api/skills", skillRoutes_1.default);
 app.use("/resume", resumeRoutes_1.default);
 app.use("/api/resume", resumeRoutes_1.default);
+app.use("/assistant", assistantRoutes_1.default);
+app.use("/api/assistant", assistantRoutes_1.default);
 // Accounting module — admin only. Guarded by `protect` on every route.
 app.use("/accounts", accountsRoutes_1.default);
 app.use("/api/accounts", accountsRoutes_1.default);

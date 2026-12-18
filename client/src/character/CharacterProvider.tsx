@@ -1,0 +1,552 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { ExpressionController } from "./ExpressionController";
+import { CharacterAnimator } from "./CharacterAnimator";
+import { LipSyncController } from "./LipSyncController";
+import {
+  getDestinationForRoute,
+  MOVEMENT_DESTINATIONS,
+  pickRandomEntrance,
+  type EntranceMode,
+} from "./MovementController";
+import type {
+  CompanionAnimation,
+  CompanionDiagnostics,
+  CompanionEmotion,
+  MovementDestinationId,
+} from "./types";
+import type { ChatMessage, ConversationTurn } from "../assistant/types";
+import { sendAssistantMessage } from "../assistant/assistantApi";
+import {
+  isSpeechRecognitionSupported,
+  SpeechRecognitionService,
+} from "../assistant/speechRecognitionService";
+import {
+  isSpeechSynthesisSupported,
+  SpeechSynthesisService,
+} from "../assistant/speechSynthesisService";
+
+interface CharacterContextValue {
+  isEnabled: boolean;
+  setIsEnabled: (v: boolean) => void;
+  isSummoned: boolean;
+  entranceMode: EntranceMode;
+  summonTufrilla: (entrance?: EntranceMode) => void;
+  dismissTufrilla: () => void;
+  isChatOpen: boolean;
+  setIsChatOpen: (v: boolean) => void;
+  isMinimized: boolean;
+  setIsMinimized: (v: boolean) => void;
+  isLoadingModel: boolean;
+  modelError: string | null;
+  isThinking: boolean;
+  isListening: boolean;
+  isSpeaking: boolean;
+  isMuted: boolean;
+  setIsMuted: (v: boolean) => void;
+  contextualEnabled: boolean;
+  setContextualEnabled: (v: boolean) => void;
+  movementEnabled: boolean;
+  setMovementEnabled: (v: boolean) => void;
+  reducedMotion: boolean;
+  interimTranscript: string;
+  voiceError: string | null;
+  speechRecognitionSupported: boolean;
+  speechSynthesisSupported: boolean;
+  destination: MovementDestinationId;
+  messages: ChatMessage[];
+  diagnostics: CompanionDiagnostics | null;
+  expressionController: ExpressionController;
+  animator: CharacterAnimator;
+  lipSyncController: LipSyncController;
+  handleModelLoaded: (partial: Partial<CompanionDiagnostics>) => void;
+  handleModelError: (msg: string) => void;
+  sendMessage: (text: string, fromVoice?: boolean) => Promise<void>;
+  clearMessages: () => void;
+  startListening: () => Promise<void>;
+  stopListening: () => void;
+  cancelListening: () => void;
+  stopSpeaking: () => void;
+  moveTo: (dest: MovementDestinationId) => void;
+  triggerReaction: (emotion: CompanionEmotion, animation: CompanionAnimation, durationSeconds?: number) => void;
+}
+
+const CharacterContext = createContext<CharacterContextValue | null>(null);
+
+const ROUTE_GREETINGS: Record<string, { text: string; emotion: CompanionEmotion; animation: CompanionAnimation }> = {
+  "/": {
+    text: "Hi there! I'm Tufrilla, OrdinaryCoder's AI companion. Ask me about Mithlesh's projects, skills, or services!",
+    emotion: "happy",
+    animation: "waving",
+  },
+  "/about": {
+    text: "This is the About page! Want me to summarize Mithlesh's engineering background or tech stack?",
+    emotion: "curious",
+    animation: "idle",
+  },
+  "/projects": {
+    text: "Welcome to Projects! Ask me about any of Mithlesh's client or personal builds.",
+    emotion: "excited",
+    animation: "reacting",
+  },
+  "/contact": {
+    text: "Ready to collaborate? You can send Mithlesh a message right here, or ask me about his services!",
+    emotion: "happy",
+    animation: "waving",
+  },
+};
+
+export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
+  children,
+}) => {
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const expressionController = useMemo(() => new ExpressionController(), []);
+  const animator = useMemo(() => new CharacterAnimator(), []);
+  const lipSyncController = useMemo(
+    () => new LipSyncController(expressionController),
+    [expressionController]
+  );
+  const recognitionService = useMemo(() => new SpeechRecognitionService(), []);
+  const synthesisService = useMemo(() => new SpeechSynthesisService(), []);
+
+  const [isEnabled, setIsEnabled] = useState(true);
+  const [isSummoned, setIsSummoned] = useState(false);
+  const [entranceMode, setEntranceMode] = useState<EntranceMode>("right-full");
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [isMinimized, setIsMinimized] = useState(false);
+  const [isLoadingModel, setIsLoadingModel] = useState(true);
+  const [modelError, setModelError] = useState<string | null>(null);
+  const [isThinking, setIsThinking] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [contextualEnabled, setContextualEnabled] = useState(true);
+  const [movementEnabled, setMovementEnabled] = useState(true);
+  const [interimTranscript, setInterimTranscript] = useState("");
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [destination, setDestination] = useState<MovementDestinationId>("hero-stage");
+  const [diagnostics, setDiagnostics] = useState<CompanionDiagnostics | null>(null);
+  const [hasInteracted, setHasInteracted] = useState(false);
+
+  const [reducedMotion, setReducedMotion] = useState(() => {
+    if (typeof window === "undefined") return false;
+    return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  });
+
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    {
+      id: "welcome-1",
+      role: "assistant",
+      text: "Hi! I'm Tufrilla, OrdinaryCoder's 3D AI companion. Ask me about Mithlesh's skills, projects, or tell me where you'd like to go!",
+      timestamp: Date.now(),
+      emotion: "happy",
+      animation: "waving",
+    },
+  ]);
+
+  const greetedRoutesRef = useRef<Set<string>>(new Set(["/"]));
+  const moveTimeoutRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const listener = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
+    mq.addEventListener("change", listener);
+    return () => mq.removeEventListener("change", listener);
+  }, []);
+
+  const stopSpeaking = useCallback(() => {
+    synthesisService.stop();
+    lipSyncController.stopSpeech();
+    setIsSpeaking(false);
+    if (animator.getState() === "talking") {
+      animator.setState("idle", { force: true });
+    }
+  }, [synthesisService, lipSyncController, animator]);
+
+  const moveTo = useCallback(
+    (dest: MovementDestinationId) => {
+      if (!movementEnabled) return;
+      if (dest === destination) return;
+
+      if (moveTimeoutRef.current) {
+        window.clearTimeout(moveTimeoutRef.current);
+      }
+
+      animator.setState("walking", { force: true, durationSeconds: 1.3, returnTo: "idle" });
+      setDestination(dest);
+
+      const targetAnim = MOVEMENT_DESTINATIONS[dest]?.defaultAnimation || "idle";
+      moveTimeoutRef.current = window.setTimeout(() => {
+        animator.setState(targetAnim, { force: true, durationSeconds: targetAnim === "waving" ? 1.6 : 0, returnTo: "idle" });
+      }, 1250);
+    },
+    [movementEnabled, destination, animator]
+  );
+
+  const triggerReaction = useCallback(
+    (emotion: CompanionEmotion, animation: CompanionAnimation, durationSeconds = 2.2) => {
+      expressionController.setEmotion(emotion);
+      animator.setState(animation, { force: true, durationSeconds, returnTo: "idle" });
+    },
+    [expressionController, animator]
+  );
+
+  // Contextual route awareness (subtle, non-annoying, never auto-plays audio before interaction)
+  useEffect(() => {
+    if (!isEnabled || !contextualEnabled) return;
+    const path = location.pathname;
+    if (path.startsWith("/admin")) return;
+
+    const targetDest = getDestinationForRoute(path);
+    if (movementEnabled && targetDest !== destination) {
+      moveTo(targetDest);
+    }
+
+    const greeting = ROUTE_GREETINGS[path];
+    if (greeting && !greetedRoutesRef.current.has(path)) {
+      greetedRoutesRef.current.add(path);
+      expressionController.setEmotion(greeting.emotion);
+      animator.setState(greeting.animation, { force: true, durationSeconds: 1.8, returnTo: "idle" });
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `ctx-${Date.now()}`,
+          role: "assistant",
+          text: greeting.text,
+          timestamp: Date.now(),
+          emotion: greeting.emotion,
+          animation: greeting.animation,
+        },
+      ]);
+    }
+  }, [location.pathname, isEnabled, contextualEnabled, movementEnabled]);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (moveTimeoutRef.current) window.clearTimeout(moveTimeoutRef.current);
+      recognitionService.cancel();
+      synthesisService.stop();
+      lipSyncController.stopSpeech();
+    };
+  }, [recognitionService, synthesisService, lipSyncController]);
+
+  const summonTufrilla = useCallback(
+    (customEntrance?: EntranceMode) => {
+      setIsEnabled(true);
+      const hasProfileAnchor =
+        typeof document !== "undefined" && !!document.getElementById("hero-profile-anchor");
+      const chosen = customEntrance || pickRandomEntrance(hasProfileAnchor);
+      setEntranceMode(chosen);
+      setIsSummoned(true);
+      expressionController.setEmotion("happy");
+      // Walk smoothly into frame, then settle into idle/wave
+      animator.setState("walking", { force: true, durationSeconds: 1.5, returnTo: "idle" });
+    },
+    [expressionController, animator]
+  );
+
+  const dismissTufrilla = useCallback(() => {
+    stopSpeaking();
+    setIsChatOpen(false);
+    setIsSummoned(false);
+  }, [stopSpeaking]);
+
+  const handleModelLoaded = useCallback((partial: Partial<CompanionDiagnostics>) => {
+    setIsLoadingModel(false);
+    setModelError(null);
+    setDiagnostics({
+      vrmVersion: partial.vrmVersion || "VRM 0.x",
+      availableExpressions: partial.availableExpressions || [],
+      availableHumanBones: partial.availableHumanBones || [],
+      hasEmbeddedAnimations: partial.hasEmbeddedAnimations || false,
+      webglSupported: true,
+    });
+  }, []);
+
+  const handleModelError = useCallback((msg: string) => {
+    setIsLoadingModel(false);
+    setModelError(msg);
+  }, []);
+
+  const speakText = useCallback(
+    (text: string) => {
+      if (isMuted || !hasInteracted || !isSpeechSynthesisSupported()) return;
+
+      synthesisService.speak(text, {
+        onStart: () => {
+          setIsSpeaking(true);
+          lipSyncController.startSpeech();
+          animator.setState("talking", { force: true });
+        },
+        onBoundary: () => {
+          lipSyncController.pulseWordBoundary();
+        },
+        onEnd: () => {
+          setIsSpeaking(false);
+          lipSyncController.stopSpeech();
+          animator.setState("idle", { force: true });
+        },
+        onError: (err) => {
+          setVoiceError(err);
+          setIsSpeaking(false);
+          lipSyncController.stopSpeech();
+        },
+      });
+    },
+    [isMuted, hasInteracted, synthesisService, lipSyncController, animator]
+  );
+
+  const sendMessage = useCallback(
+    async (text: string, _fromVoice = false) => {
+      const trimmed = text.trim();
+      if (!trimmed || isThinking) return;
+
+      setHasInteracted(true);
+      setVoiceError(null);
+      stopSpeaking();
+
+      const userMsg: ChatMessage = {
+        id: `user-${Date.now()}`,
+        role: "user",
+        text: trimmed,
+        timestamp: Date.now(),
+      };
+
+      const history: ConversationTurn[] = messages.slice(-8).map((m) => ({
+        role: m.role,
+        content: m.text,
+      }));
+
+      setMessages((prev) => [...prev, userMsg]);
+      setIsThinking(true);
+      expressionController.setEmotion("thinking");
+      animator.setState("thinking", { force: true });
+
+      try {
+        const reply = await sendAssistantMessage(trimmed, history, location.pathname);
+
+        const assistantMsg: ChatMessage = {
+          id: `assistant-${Date.now()}`,
+          role: "assistant",
+          text: reply.response,
+          timestamp: Date.now(),
+          emotion: reply.emotion,
+          animation: reply.animation,
+          navigationAction: reply.navigationAction,
+        };
+
+        setMessages((prev) => [...prev, assistantMsg]);
+        expressionController.setEmotion(reply.emotion);
+        animator.setState(reply.animation, {
+          force: true,
+          durationSeconds: reply.animation === "talking" ? 0 : 2.2,
+          returnTo: "idle",
+        });
+
+        if (reply.movementAction && movementEnabled) {
+          moveTo(reply.movementAction.destination);
+        }
+
+        if (reply.navigationAction && reply.navigationAction.type === "navigate") {
+          navigate(reply.navigationAction.path);
+        }
+
+        if (!isMuted) {
+          // Speak aloud after user interaction
+          synthesisService.speak(reply.response, {
+            onStart: () => {
+              setIsSpeaking(true);
+              lipSyncController.startSpeech();
+              animator.setState("talking", { force: true });
+            },
+            onBoundary: () => lipSyncController.pulseWordBoundary(),
+            onEnd: () => {
+              setIsSpeaking(false);
+              lipSyncController.stopSpeech();
+              animator.setState("idle", { force: true });
+            },
+            onError: (err) => {
+              setVoiceError(err);
+              setIsSpeaking(false);
+              lipSyncController.stopSpeech();
+            },
+          });
+        }
+      } catch {
+        expressionController.setEmotion("sad");
+        animator.setState("reacting", { force: true, durationSeconds: 1.5, returnTo: "idle" });
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `err-${Date.now()}`,
+            role: "assistant",
+            text: "Sorry, I had trouble reaching the server. Please try again in a moment!",
+            timestamp: Date.now(),
+            emotion: "sad",
+          },
+        ]);
+      } finally {
+        setIsThinking(false);
+      }
+    },
+    [
+      isThinking,
+      stopSpeaking,
+      messages,
+      expressionController,
+      animator,
+      location.pathname,
+      movementEnabled,
+      moveTo,
+      navigate,
+      isMuted,
+      synthesisService,
+      lipSyncController,
+    ]
+  );
+
+  const clearMessages = useCallback(() => {
+    stopSpeaking();
+    expressionController.resetExpression();
+    animator.setState("idle", { force: true });
+    setMessages([
+      {
+        id: `welcome-${Date.now()}`,
+        role: "assistant",
+        text: "Conversation cleared! What would you like to know about OrdinaryCoder?",
+        timestamp: Date.now(),
+        emotion: "happy",
+      },
+    ]);
+  }, [stopSpeaking, expressionController, animator]);
+
+  const startListening = useCallback(async () => {
+    setHasInteracted(true);
+    setVoiceError(null);
+    stopSpeaking();
+
+    if (!isSpeechRecognitionSupported()) {
+      setVoiceError("Speech recognition is not supported in this browser.");
+      return;
+    }
+
+    const perm = await recognitionService.requestMicPermission();
+    if (!perm.granted) {
+      setVoiceError(perm.error || "Microphone permission denied.");
+      return;
+    }
+
+    setInterimTranscript("");
+    expressionController.setEmotion("curious");
+    animator.setState("idle", { force: true });
+
+    const started = recognitionService.start({
+      onInterim: (text) => setInterimTranscript(text),
+      onResult: (finalText) => {
+        setInterimTranscript("");
+        setIsListening(false);
+        void sendMessage(finalText, true);
+      },
+      onError: (msg) => {
+        setVoiceError(msg);
+        setIsListening(false);
+        setInterimTranscript("");
+      },
+      onEnd: () => {
+        setIsListening(false);
+        setInterimTranscript("");
+      },
+    });
+
+    setIsListening(started);
+  }, [stopSpeaking, recognitionService, expressionController, animator, sendMessage]);
+
+  const stopListening = useCallback(() => {
+    recognitionService.stop();
+    setIsListening(false);
+  }, [recognitionService]);
+
+  const cancelListening = useCallback(() => {
+    recognitionService.cancel();
+    setIsListening(false);
+    setInterimTranscript("");
+    expressionController.resetExpression();
+  }, [recognitionService, expressionController]);
+
+  const value: CharacterContextValue = {
+    isEnabled,
+    setIsEnabled,
+    isSummoned,
+    entranceMode,
+    summonTufrilla,
+    dismissTufrilla,
+    isChatOpen,
+    setIsChatOpen,
+    isMinimized,
+    setIsMinimized,
+    isLoadingModel,
+    modelError,
+    isThinking,
+    isListening,
+    isSpeaking,
+    isMuted,
+    setIsMuted: (v: boolean) => {
+      setIsMuted(v);
+      if (v) stopSpeaking();
+    },
+    contextualEnabled,
+    setContextualEnabled,
+    movementEnabled,
+    setMovementEnabled,
+    reducedMotion,
+    interimTranscript,
+    voiceError,
+    speechRecognitionSupported: isSpeechRecognitionSupported(),
+    speechSynthesisSupported: isSpeechSynthesisSupported(),
+    destination,
+    messages,
+    diagnostics,
+    expressionController,
+    animator,
+    lipSyncController,
+    handleModelLoaded,
+    handleModelError,
+    sendMessage,
+    clearMessages,
+    startListening,
+    stopListening,
+    cancelListening,
+    stopSpeaking,
+    moveTo,
+    triggerReaction,
+  };
+
+  void speakText;
+
+  return (
+    <CharacterContext.Provider value={value}>
+      {children}
+    </CharacterContext.Provider>
+  );
+};
+
+export function useCharacter(): CharacterContextValue {
+  const ctx = useContext(CharacterContext);
+  if (!ctx) {
+    throw new Error("useCharacter must be used within a CharacterProvider");
+  }
+  return ctx;
+}

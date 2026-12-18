@@ -10,6 +10,7 @@ import experienceRoutes from "./routes/experienceRoutes";
 import educationRoutes from "./routes/educationRoutes";
 import skillRoutes from "./routes/skillRoutes";
 import resumeRoutes from "./routes/resumeRoutes";
+import assistantRoutes from "./routes/assistantRoutes";
 
 // Admin-only Accounting module (self-contained under src/accounts)
 import accountsRoutes from "./accounts/accountsRoutes";
@@ -41,6 +42,9 @@ app.use("/api/skills", skillRoutes);
 
 app.use("/resume", resumeRoutes);
 app.use("/api/resume", resumeRoutes);
+
+app.use("/assistant", assistantRoutes);
+app.use("/api/assistant", assistantRoutes);
 
 // Accounting module — admin only. Guarded by `protect` on every route.
 app.use("/accounts", accountsRoutes);
