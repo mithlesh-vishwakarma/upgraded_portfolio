@@ -361,8 +361,17 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
     });
   }, [synthesisService, lipSyncController, animator]);
 
-  // Do NOT auto-download the ~25 MB VRM on initial page load.
-  // Visitors explicitly summon Tufrilla via the lightweight launcher button.
+  // Automatically summon Tufrilla on public routes shortly after page load
+  // so she shyly peeks out from an edge (luka chhupi) and walks in without clicking.
+  // Admin routes are skipped to keep the admin workspace clean and fast.
+  useEffect(() => {
+    if (location.pathname.startsWith("/admin")) return;
+    if (isSummoned) return;
+    const timer = window.setTimeout(() => {
+      summonTufrilla();
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [location.pathname, isSummoned, summonTufrilla]);
 
   const cancelPendingRequest = useCallback(() => {
     if (streamRafRef.current !== null) {
