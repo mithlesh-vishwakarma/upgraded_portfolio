@@ -320,7 +320,7 @@ async function queryGemini(systemPrompt, message, history) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey)
         return null;
-    const model = process.env.GEMINI_MODEL || "gemini-2.0-flash";
+    const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const contents = [
         ...history.slice(-6).map((h) => ({
@@ -337,13 +337,16 @@ async function queryGemini(systemPrompt, message, history) {
             contents,
             generationConfig: {
                 temperature: 0.4,
-                maxOutputTokens: 350,
+                maxOutputTokens: 800,
                 responseMimeType: "application/json",
+                thinkingConfig: { thinkingBudget: 0 },
             },
         }),
     });
-    if (!res.ok)
+    if (!res.ok) {
+        console.warn(`Gemini API error: HTTP ${res.status}`);
         return null;
+    }
     const data = await res.json();
     const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!text)
