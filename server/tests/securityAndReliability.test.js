@@ -236,3 +236,35 @@ test("SSE parser handles trailing data line without newline and without space af
   assert.equal(res.reply, "NoSpace");
   assert.equal(tokens.length, 1);
 });
+
+test("Server startup validates JWT_SECRET before initializing app modules", () => {
+  const { spawnSync } = require("node:child_process");
+  const path = require("node:path");
+  const serverRoot = path.resolve(__dirname, "..");
+
+  // Missing JWT_SECRET must fail with clear startup error and never start listening
+  const missingEnv = { ...process.env, PORT: "0" };
+  delete missingEnv.JWT_SECRET;
+  const missingRes = spawnSync(process.execPath, ["dist/server.js"], {
+    cwd: serverRoot,
+    env: missingEnv,
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  assert.equal(missingRes.status, 1);
+  assert.match(missingRes.stderr, /\[startup\] JWT_SECRET environment variable is required\./);
+  assert.doesNotMatch(missingRes.stdout, /Server running/);
+
+  // Weak/placeholder JWT_SECRET must fail without echoing the secret value
+  const weakSecret = "fallback_secret_key";
+  const weakRes = spawnSync(process.execPath, ["dist/server.js"], {
+    cwd: serverRoot,
+    env: { ...process.env, PORT: "0", JWT_SECRET: weakSecret },
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  assert.equal(weakRes.status, 1);
+  assert.match(weakRes.stderr, /\[startup\] JWT_SECRET must be a strong secret/);
+  assert.doesNotMatch(weakRes.stderr, new RegExp(weakSecret));
+  assert.doesNotMatch(weakRes.stdout, /Server running/);
+});
