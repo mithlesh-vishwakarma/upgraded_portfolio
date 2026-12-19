@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { MessageCircle, Move, X } from "lucide-react";
+import { Send, Sparkles, X } from "lucide-react";
 import { useCharacter } from "./CharacterProvider";
-import { CharacterChat } from "./CharacterChat";
+import { CharacterVoiceControls } from "./CharacterVoiceControls";
 import type { EntranceMode } from "./MovementController";
 
 const LazyCharacterCanvas = lazy(() =>
@@ -10,40 +10,54 @@ const LazyCharacterCanvas = lazy(() =>
 
 const MODEL_URL = "/models/TufrillaVRM.vrm";
 
-interface ScreenPos {
+interface PagePos {
   left: number;
   top: number;
 }
 
 const CHAR_WIDTH = 224;
 const CHAR_HEIGHT = 340;
-const WALK_SPEED_PX_PER_SEC = 125;
+const WALK_SPEED_PX_PER_SEC = 105;
+const IDLE_SLEEP_MS = 15000;
 
-function clampScreenPos(left: number, top: number): ScreenPos {
-  if (typeof window === "undefined") return { left, top };
+function getPageBounds() {
+  if (typeof window === "undefined") return { width: 1280, height: 800 };
   return {
-    left: Math.max(8, Math.min(window.innerWidth - CHAR_WIDTH - 8, left)),
-    top: Math.max(80, Math.min(window.innerHeight - CHAR_HEIGHT - 8, top)),
+    width: window.innerWidth,
+    height: Math.max(window.innerHeight, document.documentElement.scrollHeight),
+  };
+}
+
+function clampPagePos(left: number, top: number): PagePos {
+  const { width, height } = getPageBounds();
+  return {
+    left: Math.max(-24, Math.min(width - CHAR_WIDTH + 24, left)),
+    top: Math.max(-30, Math.min(height - CHAR_HEIGHT - 8, top)),
   };
 }
 
 function getEntrancePoints(mode: EntranceMode): {
-  start: ScreenPos;
-  end: ScreenPos;
+  hidden: PagePos;
+  peek: PagePos;
+  end: PagePos;
+  peekFacingY: number;
   walkFacingY: number;
   restFacingY: number;
 } {
   const w = typeof window !== "undefined" ? window.innerWidth : 1280;
   const h = typeof window !== "undefined" ? window.innerHeight : 800;
+  const scrollY = typeof window !== "undefined" ? window.scrollY : 0;
 
   if (mode === "behind-profile" && typeof document !== "undefined") {
     const el = document.getElementById("hero-profile-anchor");
     if (el) {
       const rect = el.getBoundingClientRect();
-      const endPos = clampScreenPos(rect.right - 48, rect.top - 24);
+      const endPos = clampPagePos(rect.right - 48, rect.top + scrollY - 24);
       return {
-        start: { left: rect.left + 20, top: endPos.top },
+        hidden: { left: rect.left - 20, top: endPos.top },
+        peek: { left: rect.right - 130, top: endPos.top },
         end: endPos,
+        peekFacingY: 0.25,
         walkFacingY: 1.2,
         restFacingY: -0.15,
       };
@@ -52,39 +66,39 @@ function getEntrancePoints(mode: EntranceMode): {
 
   switch (mode) {
     case "left-full":
-      return {
-        start: { left: -CHAR_WIDTH, top: h - CHAR_HEIGHT - 16 },
-        end: clampScreenPos(24, h - CHAR_HEIGHT - 16),
-        walkFacingY: Math.PI / 2,
-        restFacingY: 0.2,
-      };
     case "left-peek":
       return {
-        start: { left: -CHAR_WIDTH, top: h - CHAR_HEIGHT - 48 },
-        end: { left: -36, top: Math.max(80, h - CHAR_HEIGHT - 48) },
-        walkFacingY: Math.PI / 2,
-        restFacingY: 0.25,
-      };
-    case "right-peek":
-      return {
-        start: { left: w + 20, top: h - CHAR_HEIGHT - 48 },
-        end: { left: w - CHAR_WIDTH + 36, top: Math.max(80, h - CHAR_HEIGHT - 48) },
-        walkFacingY: -Math.PI / 2,
-        restFacingY: -0.25,
+        hidden: { left: -CHAR_WIDTH, top: scrollY + h - CHAR_HEIGHT - 24 },
+        peek: { left: -105, top: Math.max(80, scrollY + h - CHAR_HEIGHT - 24) },
+        end:
+          mode === "left-peek"
+            ? { left: -32, top: Math.max(80, scrollY + h - CHAR_HEIGHT - 48) }
+            : clampPagePos(24, scrollY + h - CHAR_HEIGHT - 16),
+        peekFacingY: 0.32,
+        walkFacingY: Math.PI * 0.44,
+        restFacingY: 0.2,
       };
     case "bottom-pop":
       return {
-        start: { left: w / 2 - CHAR_WIDTH / 2, top: h + 20 },
-        end: clampScreenPos(w / 2 - CHAR_WIDTH / 2, h - CHAR_HEIGHT - 16),
+        hidden: { left: w / 2 - CHAR_WIDTH / 2, top: scrollY + h + 40 },
+        peek: { left: w / 2 - CHAR_WIDTH / 2, top: scrollY + h - 155 },
+        end: clampPagePos(w / 2 - CHAR_WIDTH / 2, scrollY + h - CHAR_HEIGHT - 16),
+        peekFacingY: 0,
         walkFacingY: 0,
         restFacingY: 0,
       };
+    case "right-peek":
     case "right-full":
     default:
       return {
-        start: { left: w + 20, top: h - CHAR_HEIGHT - 16 },
-        end: clampScreenPos(w - CHAR_WIDTH - 28, h - CHAR_HEIGHT - 16),
-        walkFacingY: -Math.PI / 2,
+        hidden: { left: w + 20, top: scrollY + h - CHAR_HEIGHT - 24 },
+        peek: { left: w - 120, top: Math.max(80, scrollY + h - CHAR_HEIGHT - 24) },
+        end:
+          mode === "right-peek"
+            ? { left: w - CHAR_WIDTH + 32, top: Math.max(80, scrollY + h - CHAR_HEIGHT - 48) }
+            : clampPagePos(w - CHAR_WIDTH - 28, scrollY + h - CHAR_HEIGHT - 16),
+        peekFacingY: -0.32,
+        walkFacingY: -Math.PI * 0.44,
         restFacingY: -0.2,
       };
   }
@@ -95,14 +109,16 @@ export const CharacterController: React.FC = () => {
     isEnabled,
     isSummoned,
     entranceMode,
-    summonTufrilla,
-    isChatOpen,
-    setIsChatOpen,
-    isLoadingModel,
-    modelError,
-    isListening,
+    movementEnabled,
     isThinking,
+    isListening,
     isSpeaking,
+    messages,
+    sendMessage,
+    startVoiceChat,
+    stopVoiceChat,
+    interimTranscript,
+    voiceError,
     reducedMotion,
     expressionController,
     animator,
@@ -112,147 +128,329 @@ export const CharacterController: React.FC = () => {
     triggerReaction,
   } = useCharacter();
 
-  const [pos, setPos] = useState<ScreenPos>({ left: 800, top: 400 });
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const posRef = useRef<PagePos>({ left: 800, top: 400 });
   const [facingY, setFacingY] = useState(-0.2);
-  const [isWalking, setIsWalking] = useState(false);
+  const facingYRef = useRef(-0.2);
+  const [isEntering, setIsEntering] = useState(true);
+  const [isTransitioning, setIsTransitioning] = useState(false);
   const [walkDurationMs, setWalkDurationMs] = useState(1400);
-  const posRef = useRef(pos);
-  posRef.current = pos;
-  const draggingRef = useRef<{
-    active: boolean;
-    startX: number;
-    startY: number;
-    origLeft: number;
-    origTop: number;
-  }>({ active: false, startX: 0, startY: 0, origLeft: 0, origTop: 0 });
+  const [isSleeping, setIsSleeping] = useState(false);
+  const [isBubbleOpen, setIsBubbleOpen] = useState(false);
+  const [bubbleInput, setBubbleInput] = useState("");
 
-  // Smooth walking entrance whenever Tufrilla is summoned
+  const cursorRef = useRef<{ x: number; y: number; hasMoved: boolean }>({
+    x: 0,
+    y: 0,
+    hasMoved: false,
+  });
+  const isWalkingToCursorRef = useRef(false);
+  const pendingFollowSinceRef = useRef<number | null>(null);
+  const headBumpCooldownUntilRef = useRef<number>(0);
+  const lastActivityRef = useRef<number>(performance.now());
+  const isSleepingRef = useRef(false);
+
+  const applyDomPos = (next: PagePos) => {
+    posRef.current = next;
+    if (wrapperRef.current) {
+      wrapperRef.current.style.left = `${next.left}px`;
+      wrapperRef.current.style.top = `${next.top}px`;
+    }
+  };
+
+  const wakeTimerRef = useRef<number | null>(null);
+
+  const wakeUp = () => {
+    lastActivityRef.current = performance.now();
+    if (isSleepingRef.current) {
+      isSleepingRef.current = false;
+      setIsSleeping(false);
+      // Yawn ("oh" mouth + sleepy eyes) while stretching up, then smile
+      expressionController.setEmotion("sleepy");
+      expressionController.setMouthVisemes({ oh: 0.78 });
+      animator.setState("wakingUp", {
+        force: true,
+        durationSeconds: 2.2,
+        returnTo: "idle",
+      });
+      if (wakeTimerRef.current) window.clearTimeout(wakeTimerRef.current);
+      wakeTimerRef.current = window.setTimeout(() => {
+        expressionController.resetMouth();
+        expressionController.setEmotion("happy");
+      }, 1350);
+    }
+  };
+
+  // Track global cursor in PAGE coordinates & wake up from sleep on movement
+  useEffect(() => {
+    const onMouseMove = (e: MouseEvent) => {
+      cursorRef.current = { x: e.pageX, y: e.pageY, hasMoved: true };
+      lastActivityRef.current = performance.now();
+      if (isSleepingRef.current) {
+        wakeUp();
+      }
+    };
+    window.addEventListener("mousemove", onMouseMove, { passive: true });
+    return () => {
+      window.removeEventListener("mousemove", onMouseMove);
+      if (wakeTimerRef.current) window.clearTimeout(wakeTimerRef.current);
+    };
+  }, [animator, expressionController]);
+
+  // Close mini speech bubble & stop voice chat on Escape
+  useEffect(() => {
+    if (!isBubbleOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        stopVoiceChat();
+        setIsBubbleOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isBubbleOpen, stopVoiceChat]);
+
+  // 2-stage entrance: 1) Shyly peek from edge/profile pic -> 2) Walk out onto page
   useEffect(() => {
     if (!isSummoned) return;
-    const { start, end, walkFacingY, restFacingY } = getEntrancePoints(entranceMode);
-    const dist = Math.hypot(end.left - start.left, end.top - start.top);
-    const durMs = Math.max(900, Math.min(2400, Math.round((dist / WALK_SPEED_PX_PER_SEC) * 1000)));
+    const { hidden, peek, end, peekFacingY, walkFacingY, restFacingY } =
+      getEntrancePoints(entranceMode);
 
-    setWalkDurationMs(durMs);
-    setIsWalking(true);
-    setPos(start);
-    setFacingY(walkFacingY);
-    animator.setState("walking", {
+    lastActivityRef.current = performance.now();
+    setIsEntering(true);
+    setIsTransitioning(false);
+    applyDomPos(hidden);
+    facingYRef.current = peekFacingY;
+    setFacingY(peekFacingY);
+    expressionController.setEmotion("curious");
+    animator.setState("peeking", {
       force: true,
-      durationSeconds: durMs / 1000,
-      returnTo: "idle",
+      durationSeconds: 1.4,
+      returnTo: "walking",
     });
 
     const raf = requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        setPos(end);
+        setWalkDurationMs(550);
+        setIsTransitioning(true);
+        applyDomPos(peek);
       });
     });
 
-    const turnTimer = window.setTimeout(() => {
-      setFacingY(restFacingY);
-      setIsWalking(false);
-    }, durMs + 50);
+    let turnTimer: number | null = null;
+    const walkOutTimer = window.setTimeout(() => {
+      const dist = Math.hypot(end.left - peek.left, end.top - peek.top);
+      const durMs = Math.max(
+        900,
+        Math.min(2400, Math.round((dist / WALK_SPEED_PX_PER_SEC) * 1000))
+      );
+
+      setWalkDurationMs(durMs);
+      setIsTransitioning(true);
+      facingYRef.current = walkFacingY;
+      setFacingY(walkFacingY);
+      expressionController.setEmotion("happy");
+      animator.setState("walking", {
+        force: true,
+        durationSeconds: durMs / 1000,
+        returnTo: "waving",
+      });
+      applyDomPos(end);
+
+      turnTimer = window.setTimeout(() => {
+        facingYRef.current = restFacingY;
+        setFacingY(restFacingY);
+        setIsTransitioning(false);
+        setIsEntering(false);
+        lastActivityRef.current = performance.now();
+      }, durMs + 50);
+    }, 1450);
 
     return () => {
       cancelAnimationFrame(raf);
-      window.clearTimeout(turnTimer);
+      window.clearTimeout(walkOutTimer);
+      if (turnTimer) window.clearTimeout(turnTimer);
     };
-  }, [isSummoned, entranceMode, animator]);
+  }, [isSummoned, entranceMode, animator, expressionController]);
 
-  // Autonomous lively behavior: randomly walk around screen, dance, jump, or wave
+  // Smooth zero-rerender rAF cursor-following walk + idle sleep check
   useEffect(() => {
-    if (!isSummoned || reducedMotion) return;
+    if (!isSummoned || isEntering || reducedMotion) return;
 
-    let actionTimer: number | null = null;
-    let settleTimer: number | null = null;
+    let rafId = 0;
+    let lastTime = performance.now();
 
-    const scheduleNext = () => {
-      const delay = 4500 + Math.random() * 4000;
-      actionTimer = window.setTimeout(() => {
-        if (
-          draggingRef.current.active ||
-          isThinking ||
-          isListening ||
-          isSpeaking
-        ) {
-          scheduleNext();
-          return;
-        }
+    const tick = (now: number) => {
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
 
-        const roll = Math.random();
-        if (roll < 0.45) {
-          // Walk at a natural stride-matched speed (125 px/s) to a nearby spot
-          const cur = posRef.current;
-          const angle = Math.random() * Math.PI * 2;
-          const stepDist = 140 + Math.random() * 180;
-          const next = clampScreenPos(
-            cur.left + Math.cos(angle) * stepDist,
-            cur.top + Math.sin(angle) * stepDist * 0.45
-          );
-          const dx = next.left - cur.left;
-          const dy = next.top - cur.top;
-          const actualDist = Math.hypot(dx, dy);
+      const isBusy =
+        isThinking ||
+        isListening ||
+        isSpeaking ||
+        isBubbleOpen ||
+        animator.getState() === "headHurt" ||
+        animator.getState() === "wakingUp";
 
-          if (actualDist > 30) {
-            const durMs = Math.max(1100, Math.min(3200, Math.round((actualDist / WALK_SPEED_PX_PER_SEC) * 1000)));
-            const walkYaw = dx >= 0 ? Math.PI * 0.44 : -Math.PI * 0.44;
+      // Idle sleep check after 15s of no cursor/click activity
+      if (
+        !isBusy &&
+        !isSleepingRef.current &&
+        !isWalkingToCursorRef.current &&
+        now - lastActivityRef.current > IDLE_SLEEP_MS
+      ) {
+        isSleepingRef.current = true;
+        setIsSleeping(true);
+        expressionController.setEmotion("sleepy");
+        animator.setState("sitting", { force: true });
+      }
 
-            setWalkDurationMs(durMs);
-            setIsWalking(true);
-            setFacingY(walkYaw);
+      if (
+        movementEnabled &&
+        cursorRef.current.hasMoved &&
+        !isBusy &&
+        !isSleepingRef.current
+      ) {
+        const cur = posRef.current;
+        const desiredLeft = cursorRef.current.x - CHAR_WIDTH * 0.5;
+        const desiredTop = cursorRef.current.y - CHAR_HEIGHT * 0.45;
+        const target = clampPagePos(desiredLeft, desiredTop);
+
+        const dx = target.left - cur.left;
+        const dy = target.top - cur.top;
+        const dist = Math.hypot(dx, dy);
+
+        const startThreshold = isWalkingToCursorRef.current ? 18 : 95;
+
+        if (dist > startThreshold) {
+          if (!isWalkingToCursorRef.current) {
+            if (pendingFollowSinceRef.current === null) {
+              pendingFollowSinceRef.current = now;
+            }
+            if (now - pendingFollowSinceRef.current < 2000) {
+              rafId = requestAnimationFrame(tick);
+              return;
+            }
+            pendingFollowSinceRef.current = null;
+            isWalkingToCursorRef.current = true;
             expressionController.setEmotion("happy");
-            animator.setState("walking", {
+            animator.setState("walking", { force: true });
+          }
+
+          const step = Math.min(dist, WALK_SPEED_PX_PER_SEC * dt);
+          const nextLeft = cur.left + (dx / dist) * step;
+          const nextTop = cur.top + (dy / dist) * step;
+
+          const headerEl = document.querySelector("header");
+          const headerBottom = headerEl ? headerEl.getBoundingClientRect().bottom : 72;
+          const headScreenY = nextTop - window.scrollY + 34;
+
+          if (dy < -0.5 && headScreenY <= headerBottom + 4 && now > headBumpCooldownUntilRef.current) {
+            headBumpCooldownUntilRef.current = now + 3500;
+            isWalkingToCursorRef.current = false;
+            pendingFollowSinceRef.current = null;
+            applyDomPos({
+              left: nextLeft,
+              top: nextTop + 16,
+            });
+            facingYRef.current = 0;
+            setFacingY(0);
+            expressionController.setEmotion("sad");
+            animator.setState("headHurt", {
               force: true,
-              durationSeconds: durMs / 1000,
+              durationSeconds: 2.4,
               returnTo: "idle",
             });
-            setPos(next);
-
-            settleTimer = window.setTimeout(() => {
-              setFacingY(next.left < window.innerWidth / 2 ? 0.15 : -0.15);
-              setIsWalking(false);
-            }, durMs + 50);
+            rafId = requestAnimationFrame(tick);
+            return;
           }
-        } else if (roll < 0.68) {
-          // Random dance
-          expressionController.setEmotion("laughing");
-          animator.setState("dancing", {
-            force: true,
-            durationSeconds: 2.8,
-            returnTo: "idle",
-          });
-        } else if (roll < 0.86) {
-          // Random jump
-          expressionController.setEmotion("excited");
-          animator.setState("jumping", {
-            force: true,
-            durationSeconds: 1.3,
-            returnTo: "idle",
-          });
-        } else {
-          // Friendly wave
-          expressionController.setEmotion("happy");
-          animator.setState("waving", {
-            force: true,
-            durationSeconds: 2.0,
-            returnTo: "idle",
-          });
-        }
 
+          applyDomPos({
+            left: nextLeft,
+            top: nextTop,
+          });
+
+          const nextYaw = dx >= 0 ? Math.PI * 0.44 : -Math.PI * 0.44;
+          if (Math.abs(nextYaw - facingYRef.current) > 0.05) {
+            facingYRef.current = nextYaw;
+            setFacingY(nextYaw);
+          }
+        } else {
+          pendingFollowSinceRef.current = null;
+          if (isWalkingToCursorRef.current) {
+            isWalkingToCursorRef.current = false;
+            animator.setState("idle", { force: true });
+            const restYaw = cur.left < window.innerWidth / 2 ? 0.15 : -0.15;
+            facingYRef.current = restYaw;
+            setFacingY(restYaw);
+          }
+        }
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(rafId);
+      isWalkingToCursorRef.current = false;
+      pendingFollowSinceRef.current = null;
+    };
+  }, [
+    isSummoned,
+    isEntering,
+    movementEnabled,
+    reducedMotion,
+    isThinking,
+    isListening,
+    isSpeaking,
+    isBubbleOpen,
+    animator,
+    expressionController,
+  ]);
+
+  // Occasional playful jump/dance/wave when awake and standing near the cursor
+  useEffect(() => {
+    if (!isSummoned || isEntering || reducedMotion) return;
+
+    let actionTimer: number | null = null;
+
+    const scheduleNext = () => {
+      const delay = 6500 + Math.random() * 5000;
+      actionTimer = window.setTimeout(() => {
+        if (
+          !isWalkingToCursorRef.current &&
+          !isSleepingRef.current &&
+          !isBubbleOpen &&
+          !isThinking &&
+          !isListening &&
+          !isSpeaking
+        ) {
+          const roll = Math.random();
+          if (roll < 0.35) {
+            expressionController.setEmotion("laughing");
+            animator.setState("dancing", { force: true, durationSeconds: 2.6, returnTo: "idle" });
+          } else if (roll < 0.7) {
+            expressionController.setEmotion("excited");
+            animator.setState("jumping", { force: true, durationSeconds: 1.3, returnTo: "idle" });
+          } else {
+            expressionController.setEmotion("happy");
+            animator.setState("waving", { force: true, durationSeconds: 1.8, returnTo: "idle" });
+          }
+        }
         scheduleNext();
       }, delay);
     };
 
     scheduleNext();
-
     return () => {
       if (actionTimer) window.clearTimeout(actionTimer);
-      if (settleTimer) window.clearTimeout(settleTimer);
     };
   }, [
     isSummoned,
+    isEntering,
     reducedMotion,
+    isBubbleOpen,
     isThinking,
     isListening,
     isSpeaking,
@@ -260,160 +458,139 @@ export const CharacterController: React.FC = () => {
     expressionController,
   ]);
 
-  // Keep within viewport on window resize
+  // Keep within page bounds on resize
   useEffect(() => {
     if (!isSummoned) return;
-    const onResize = () => setPos((p) => clampScreenPos(p.left, p.top));
+    const onResize = () => applyDomPos(clampPagePos(posRef.current.left, posRef.current.top));
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, [isSummoned]);
 
-  // Drag-anywhere handlers
-  useEffect(() => {
-    const onPointerMove = (e: PointerEvent) => {
-      if (!draggingRef.current.active) return;
-      const dx = e.clientX - draggingRef.current.startX;
-      const dy = e.clientY - draggingRef.current.startY;
-      setPos(
-        clampScreenPos(
-          draggingRef.current.origLeft + dx,
-          draggingRef.current.origTop + dy
-        )
-      );
-    };
+  if (!isEnabled || !isSummoned) return null;
 
-    const onPointerUp = () => {
-      draggingRef.current.active = false;
-    };
+  const latestAssistantMsg = [...messages]
+    .reverse()
+    .find((m) => m.role === "assistant")?.text;
 
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp);
-    return () => {
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
-    };
-  }, []);
-
-  if (!isEnabled) return null;
+  const handleBubbleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bubbleInput.trim() || isThinking) return;
+    const text = bubbleInput;
+    setBubbleInput("");
+    lastActivityRef.current = performance.now();
+    void sendMessage(text);
+  };
 
   return (
     <>
-      {/* Fixed Bottom-Right Chat Panel & Button */}
-      <div className="fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2 pointer-events-none">
-        <CharacterChat />
-
-        <div className="pointer-events-auto flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              if (!isSummoned) summonTufrilla();
-              setIsChatOpen(!isChatOpen);
-              triggerReaction("happy", "waving", 1.5);
-            }}
-            className="px-3.5 py-2 rounded-full bg-gray-900/90 backdrop-blur-md border border-yellow-400/40 text-white hover:border-yellow-400 shadow-xl transition-all flex items-center gap-1.5 text-xs font-semibold"
-            aria-label={isChatOpen ? "Close Tufrilla chat" : "Chat with Tufrilla"}
-          >
-            {isChatOpen ? (
-              <>
-                <X className="w-3.5 h-3.5 text-yellow-400" />
-                <span>Close</span>
-              </>
-            ) : (
-              <>
-                <MessageCircle className="w-3.5 h-3.5 text-yellow-400" />
-                <span>Chat</span>
-              </>
-            )}
-          </button>
-        </div>
-      </div>
-
-      {/* Movable Full-Body 3D Character */}
-      {isSummoned && (
-        <div
-          className={`group fixed z-40 pointer-events-none flex flex-col items-center ${
-            isWalking ? "transition-all ease-linear" : ""
-          }`}
-          style={{
-            left: `${pos.left}px`,
-            top: `${pos.top}px`,
-            transitionDuration: isWalking ? `${walkDurationMs}ms` : undefined,
-          }}
-        >
-          {/* Full-Body Character Viewport (mouse-rotatable 360°) */}
-          <div className="pointer-events-auto relative w-44 h-64 sm:w-52 sm:h-80 md:w-60 md:h-96">
-            {/* Status Pill */}
-            {(isListening || isThinking || isSpeaking) && (
-              <div className="absolute -top-2 left-1/2 -translate-x-1/2 z-20 px-2.5 py-0.5 rounded-full bg-gray-950/90 border border-yellow-400/40 text-[10px] font-semibold text-yellow-300 whitespace-nowrap shadow">
-                {isListening ? "Listening…" : isThinking ? "Thinking…" : "Speaking…"}
-              </div>
-            )}
-
-            {/* Loading Indicator */}
-            {isLoadingModel && !modelError && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center rounded-2xl bg-gray-900/60 backdrop-blur-sm border border-white/10">
-                <div className="w-7 h-7 border-2 border-yellow-400 border-t-transparent rounded-full animate-spin mb-1.5" />
-                <span className="text-[10px] text-gray-300">Loading Tufrilla…</span>
-              </div>
-            )}
-
-            {/* Error Fallback */}
-            {modelError && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center rounded-2xl bg-gray-900/85 border border-red-500/30 p-3 text-center">
-                <span className="text-[11px] text-red-300 font-medium">{modelError}</span>
-                <span className="text-[10px] text-gray-400 mt-1">Chat still works!</span>
-              </div>
-            )}
-
-            {/* Lazy-Loaded R3F VRM Canvas */}
-            <Suspense fallback={null}>
-              <LazyCharacterCanvas
-                modelUrl={MODEL_URL}
-                expressionController={expressionController}
-                animator={animator}
-                lipSyncController={lipSyncController}
-                facingY={facingY}
-                viewAngle="front"
-                viewTrigger={0}
-                reducedMotion={reducedMotion}
-                onLoaded={handleModelLoaded}
-                onError={handleModelError}
-                onInteract={() => {
-                  const reactions = [
-                    { emotion: "excited" as const, anim: "jumping" as const, dur: 1.3 },
-                    { emotion: "happy" as const, anim: "waving" as const, dur: 1.8 },
-                    { emotion: "laughing" as const, anim: "dancing" as const, dur: 2.5 },
-                  ];
-                  const pick = reactions[Math.floor(Math.random() * reactions.length)];
-                  triggerReaction(pick.emotion, pick.anim, pick.dur);
-                }}
-              />
-            </Suspense>
-          </div>
-
-          {/* Small Drag Icon (hidden until hover) */}
-          <div className="pointer-events-auto -mt-2 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+      {/* Mini Speech Bubble fixed at bottom-right when clicked */}
+      {isBubbleOpen && (
+        <div className="fixed bottom-4 right-4 z-50 pointer-events-auto w-[calc(100vw-2rem)] sm:w-80 bg-gray-900/95 backdrop-blur-xl border border-yellow-400/40 rounded-2xl p-3 shadow-2xl text-xs">
+          <div className="flex items-start justify-between gap-2 mb-2">
+            <p className="text-gray-100 leading-relaxed max-h-28 overflow-y-auto pr-1">
+              {isThinking ? (
+                <span className="inline-flex items-center gap-1 text-yellow-300">
+                  <Sparkles className="w-3 h-3 animate-spin" /> Thinking...
+                </span>
+              ) : interimTranscript ? (
+                <span className="italic text-yellow-200">{interimTranscript}...</span>
+              ) : (
+                latestAssistantMsg || "Hi! Ask me anything about OrdinaryCoder."
+              )}
+            </p>
             <button
               type="button"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                draggingRef.current = {
-                  active: true,
-                  startX: e.clientX,
-                  startY: e.clientY,
-                  origLeft: pos.left,
-                  origTop: pos.top,
-                };
+              onClick={() => {
+                stopVoiceChat();
+                setIsBubbleOpen(false);
               }}
-              className="p-1 rounded-full bg-gray-900/80 backdrop-blur-md border border-white/15 text-gray-300 hover:text-yellow-400 hover:border-yellow-400/50 shadow cursor-grab active:cursor-grabbing transition-colors"
-              title="Drag to move Tufrilla"
-              aria-label="Move Tufrilla"
+              className="p-0.5 text-gray-400 hover:text-white shrink-0"
+              aria-label="Close speech bubble"
             >
-              <Move className="w-3 h-3" />
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
+
+          {voiceError && (
+            <p className="text-[10px] text-red-300 mb-1.5">{voiceError}</p>
+          )}
+
+          <form onSubmit={handleBubbleSubmit} className="flex items-center gap-1.5">
+            <CharacterVoiceControls />
+            <input
+              type="text"
+              value={bubbleInput}
+              onChange={(e) => setBubbleInput(e.target.value)}
+              placeholder="Ask Tufrilla..."
+              maxLength={300}
+              className="flex-1 min-w-0 bg-white/5 border border-white/10 rounded-full px-3 py-1.5 text-xs text-white placeholder-gray-400 focus:outline-none focus:border-yellow-400/60"
+            />
+            <button
+              type="submit"
+              disabled={!bubbleInput.trim() || isThinking}
+              className="p-1.5 rounded-full bg-yellow-400 text-slate-900 hover:bg-yellow-300 disabled:opacity-40 transition-colors shrink-0"
+              aria-label="Send"
+            >
+              <Send className="w-3.5 h-3.5" />
+            </button>
+          </form>
         </div>
       )}
+
+      <div
+        ref={wrapperRef}
+        className={`absolute z-40 pointer-events-none flex flex-col items-center ${
+          isTransitioning ? "transition-all ease-linear" : ""
+        }`}
+        style={{
+          left: `${posRef.current.left}px`,
+          top: `${posRef.current.top}px`,
+          transitionDuration: isTransitioning ? `${walkDurationMs}ms` : undefined,
+        }}
+      >
+        {/* Full-Body 3D Character Viewport */}
+        <div className="pointer-events-auto relative w-44 h-64 sm:w-52 sm:h-80 md:w-60 md:h-96">
+          {/* Sleepy Zzz Pill near her head while sitting */}
+          {isSleeping && !isBubbleOpen && (
+            <div className="absolute top-[38%] left-[58%] z-20 px-2 py-0.5 rounded-full bg-gray-950/85 border border-yellow-400/30 text-[10px] font-semibold text-yellow-300 animate-pulse pointer-events-none">
+              Zzz…
+            </div>
+          )}
+
+          <Suspense fallback={null}>
+            <LazyCharacterCanvas
+              modelUrl={MODEL_URL}
+              expressionController={expressionController}
+              animator={animator}
+              lipSyncController={lipSyncController}
+              facingY={facingY}
+              viewAngle="front"
+              viewTrigger={0}
+              reducedMotion={reducedMotion}
+              onLoaded={handleModelLoaded}
+              onError={handleModelError}
+              onInteract={() => {
+                if (isSleepingRef.current) {
+                  wakeUp();
+                  setIsBubbleOpen(true);
+                  void startVoiceChat();
+                  return;
+                }
+
+                lastActivityRef.current = performance.now();
+                triggerReaction("happy", "waving", 1.5);
+                if (!isBubbleOpen) {
+                  setIsBubbleOpen(true);
+                  void startVoiceChat();
+                } else {
+                  stopVoiceChat();
+                  setIsBubbleOpen(false);
+                }
+              }}
+            />
+          </Suspense>
+        </div>
+      </div>
     </>
   );
 };

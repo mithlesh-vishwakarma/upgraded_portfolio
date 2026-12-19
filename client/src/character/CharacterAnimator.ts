@@ -13,6 +13,9 @@ const ANIMATION_PRIORITY: Record<CompanionAnimation, number> = {
   waving: 7,
   dancing: 7,
   jumping: 8,
+  peeking: 8,
+  wakingUp: 8,
+  headHurt: 9,
 };
 
 interface BonePose {
@@ -144,6 +147,11 @@ export class CharacterAnimator {
         else if (this.currentState === "running") targetHipY = Math.abs(Math.sin(t * 11.5)) * 0.055;
         else if (this.currentState === "jumping") targetHipY = Math.max(0, Math.sin(st * Math.PI * 1.6)) * 0.24;
         else if (this.currentState === "sitting") targetHipY = -0.22;
+        else if (this.currentState === "wakingUp") {
+          // Smoothly rise from sitting (-0.22) to standing (0) during first 0.9s
+          const standProgress = Math.min(1, st / 0.9);
+          targetHipY = -0.22 * (1 - standProgress);
+        }
         else if (this.currentState === "dancing") targetHipY = Math.abs(Math.sin(t * 6.0)) * 0.04;
       } else if (this.currentState === "sitting") {
         targetHipY = -0.22;
@@ -343,14 +351,24 @@ export class CharacterAnimator {
       }
 
       case "talking": {
-        const gesture = Math.sin(t * 4.5);
+        const g1 = Math.sin(t * 4.2);
+        const g2 = Math.sin(t * 3.1 + 1.1);
         return {
           ...base,
-          head: [trackHead[0] + Math.sin(t * 3.2) * 0.04, trackHead[1] + Math.sin(t * 1.7) * 0.04, trackHead[2] + Math.sin(t * 2.1) * 0.03],
-          leftUpperArm: [0.15 + gesture * 0.08, 0.12, 1.05],
-          leftLowerArm: [0.55 + gesture * 0.15, 0, 0.25],
-          rightUpperArm: [0.18 - gesture * 0.08, -0.12, -1.05],
-          rightLowerArm: [0.6 - gesture * 0.15, 0, -0.25],
+          spine: [base.spine[0] + 0.04, base.spine[1] + g2 * 0.04, base.spine[2]],
+          chest: [base.chest[0] + 0.03, base.chest[1] + g1 * 0.05, base.chest[2]],
+          head: [
+            trackHead[0] + Math.sin(t * 3.2) * 0.05,
+            trackHead[1] + Math.sin(t * 1.7) * 0.05,
+            trackHead[2] + Math.sin(t * 2.1) * 0.04,
+          ],
+          // Expressive conversational hand & arm gestures in front of chest
+          leftUpperArm: [0.34 + g1 * 0.14, 0.26, 0.84 - g1 * 0.08],
+          leftLowerArm: [1.12 + g1 * 0.22, -0.18 + g2 * 0.12, 0.28],
+          leftHand: [g1 * 0.18, g2 * 0.22, 0.14 + g1 * 0.15],
+          rightUpperArm: [0.36 + g2 * 0.14, -0.26, -0.84 + g2 * 0.08],
+          rightLowerArm: [1.15 + g2 * 0.22, 0.18 - g1 * 0.12, -0.28],
+          rightHand: [g2 * 0.18, -g1 * 0.22, -0.14 - g2 * 0.15],
         };
       }
 
@@ -382,6 +400,61 @@ export class CharacterAnimator {
           leftLowerArm: [-0.8, 0, 0.3],
           rightUpperArm: [-0.25, -0.2, -0.85],
           rightLowerArm: [-0.8, 0, -0.3],
+        };
+      }
+
+      case "peeking": {
+        const sway = Math.sin(t * 2.5) * 0.03;
+        return {
+          ...base,
+          hips: [0.02, 0, 0.06],
+          spine: [0.04, 0, 0.12 + sway],
+          chest: [0.04, 0, 0.12 + sway],
+          head: [trackHead[0] + 0.04, trackHead[1], 0.18 + sway],
+          leftUpperArm: [0.28, 0.22, 0.95],
+          leftLowerArm: [1.15, 0, 0.32],
+          rightUpperArm: [0.28, -0.22, -0.95],
+          rightLowerArm: [1.15, 0, -0.32],
+        };
+      }
+
+      case "wakingUp": {
+        // Yawn & stretch: stand up, arch back gently, stretch arms overhead, tilt head
+        const stretch = Math.sin(Math.min(1, st / 2.0) * Math.PI);
+        return {
+          ...base,
+          hips: [0.02, 0, 0],
+          spine: [-0.14 * stretch, 0, 0],
+          chest: [-0.12 * stretch, 0, 0],
+          head: [0.22 * stretch, 0, 0.08 * Math.sin(st * 2.5)],
+          leftUpperArm: [0.35 * stretch, 0.2, 1.15 - 1.75 * stretch],
+          leftLowerArm: [0.45 * stretch, 0, 0.2],
+          rightUpperArm: [0.35 * stretch, -0.2, -1.15 + 1.75 * stretch],
+          rightLowerArm: [0.45 * stretch, 0, -0.2],
+          leftUpperLeg: [Math.max(0, 1 - st / 0.8) * 1.1, 0, 0.02],
+          leftLowerLeg: [-Math.max(0, 1 - st / 0.8) * 1.1, 0, 0],
+          rightUpperLeg: [Math.max(0, 1 - st / 0.8) * 1.1, 0, -0.02],
+          rightLowerLeg: [-Math.max(0, 1 - st / 0.8) * 1.1, 0, 0],
+        };
+      }
+
+      case "headHurt": {
+        const wince = Math.sin(t * 14) * 0.07;
+        return {
+          ...base,
+          hips: [0.04, 0, 0],
+          spine: [-0.14, 0, wince * 0.5],
+          chest: [-0.1, 0, 0],
+          head: [-0.24, wince * 1.4, 0.16 + wince],
+          // Both hands reach up to hold her bonked head
+          leftUpperArm: [0.95, 0.35, 0.45],
+          leftLowerArm: [1.65, -0.2, 0.4],
+          rightUpperArm: [0.95, -0.35, -0.45],
+          rightLowerArm: [1.65, 0.2, -0.4],
+          leftUpperLeg: [0.16, 0, 0.04],
+          leftLowerLeg: [-0.28, 0, 0],
+          rightUpperLeg: [0.16, 0, -0.04],
+          rightLowerLeg: [-0.28, 0, 0],
         };
       }
 

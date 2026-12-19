@@ -32,6 +32,7 @@ import {
 import {
   isSpeechSynthesisSupported,
   SpeechSynthesisService,
+  type VoicePresetId,
 } from "../assistant/speechSynthesisService";
 
 interface CharacterContextValue {
@@ -50,6 +51,7 @@ interface CharacterContextValue {
   isThinking: boolean;
   isListening: boolean;
   isSpeaking: boolean;
+  isVoiceLoopActive: boolean;
   isMuted: boolean;
   setIsMuted: (v: boolean) => void;
   contextualEnabled: boolean;
@@ -61,6 +63,14 @@ interface CharacterContextValue {
   voiceError: string | null;
   speechRecognitionSupported: boolean;
   speechSynthesisSupported: boolean;
+  voicePreset: VoicePresetId;
+  setVoicePreset: (id: VoicePresetId) => void;
+  voicePitch: number;
+  setVoicePitch: (pitch: number) => void;
+  availableVoices: SpeechSynthesisVoice[];
+  selectedVoiceName: string | null;
+  setSelectedVoiceName: (name: string | null) => void;
+  previewVoice: () => void;
   destination: MovementDestinationId;
   messages: ChatMessage[];
   diagnostics: CompanionDiagnostics | null;
@@ -74,6 +84,8 @@ interface CharacterContextValue {
   startListening: () => Promise<void>;
   stopListening: () => void;
   cancelListening: () => void;
+  startVoiceChat: () => Promise<void>;
+  stopVoiceChat: () => void;
   stopSpeaking: () => void;
   moveTo: (dest: MovementDestinationId) => void;
   triggerReaction: (emotion: CompanionEmotion, animation: CompanionAnimation, durationSeconds?: number) => void;
@@ -129,6 +141,9 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
   const [isThinking, setIsThinking] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isVoiceLoopActive, setIsVoiceLoopActive] = useState(false);
+  const voiceLoopRef = useRef(false);
+  const followUpTimerRef = useRef<number | null>(null);
   const [isMuted, setIsMuted] = useState(false);
   const [contextualEnabled, setContextualEnabled] = useState(true);
   const [movementEnabled, setMovementEnabled] = useState(true);
@@ -137,6 +152,10 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
   const [destination, setDestination] = useState<MovementDestinationId>("hero-stage");
   const [diagnostics, setDiagnostics] = useState<CompanionDiagnostics | null>(null);
   const [hasInteracted, setHasInteracted] = useState(false);
+  const [voicePreset, setVoicePresetState] = useState<VoicePresetId>("chibi-little");
+  const [voicePitch, setVoicePitchState] = useState<number>(1.85);
+  const [selectedVoiceName, setSelectedVoiceNameState] = useState<string | null>(null);
+  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
 
   const [reducedMotion, setReducedMotion] = useState(() => {
     if (typeof window === "undefined") return false;
@@ -237,6 +256,8 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
   useEffect(() => {
     return () => {
       if (moveTimeoutRef.current) window.clearTimeout(moveTimeoutRef.current);
+      if (followUpTimerRef.current) window.clearTimeout(followUpTimerRef.current);
+      voiceLoopRef.current = false;
       recognitionService.cancel();
       synthesisService.stop();
       lipSyncController.stopSpeech();
@@ -257,6 +278,73 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
     },
     [expressionController, animator]
   );
+
+  useEffect(() => {
+    if (!isSpeechSynthesisSupported()) return;
+    const syncVoices = () => {
+      setAvailableVoices(synthesisService.getAvailableVoices());
+    };
+    syncVoices();
+    window.speechSynthesis.addEventListener?.("voiceschanged", syncVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener?.("voiceschanged", syncVoices);
+    };
+  }, [synthesisService]);
+
+  const setVoicePreset = useCallback(
+    (id: VoicePresetId) => {
+      setVoicePresetState(id);
+      synthesisService.setPreset(id);
+      setVoicePitchState(synthesisService.getEffectivePitch());
+    },
+    [synthesisService]
+  );
+
+  const setVoicePitch = useCallback(
+    (pitch: number) => {
+      setVoicePitchState(pitch);
+      synthesisService.setCustomPitch(pitch);
+    },
+    [synthesisService]
+  );
+
+  const setSelectedVoiceName = useCallback(
+    (name: string | null) => {
+      setSelectedVoiceNameState(name);
+      synthesisService.setPreferredVoice(name);
+    },
+    [synthesisService]
+  );
+
+  const previewVoice = useCallback(() => {
+    setHasInteracted(true);
+    setIsMuted(false);
+    synthesisService.speak("Hi! I'm Tufrilla! How do I sound now?", {
+      onStart: () => {
+        setIsSpeaking(true);
+        lipSyncController.startSpeech();
+        animator.setState("talking", { force: true });
+      },
+      onBoundary: () => lipSyncController.pulseWordBoundary(),
+      onEnd: () => {
+        setIsSpeaking(false);
+        lipSyncController.stopSpeech();
+        animator.setState("idle", { force: true });
+      },
+      onError: () => {
+        setIsSpeaking(false);
+        lipSyncController.stopSpeech();
+      },
+    });
+  }, [synthesisService, lipSyncController, animator]);
+
+  // Automatically summon Tufrilla from a random side shortly after page load (without opening chat)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      summonTufrilla();
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [summonTufrilla]);
 
   const dismissTufrilla = useCallback(() => {
     stopSpeaking();
@@ -377,6 +465,15 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
               setIsSpeaking(false);
               lipSyncController.stopSpeech();
               animator.setState("idle", { force: true });
+              // Automatically listen for follow-up if voice chat mode is active
+              if (voiceLoopRef.current && !isMuted) {
+                if (followUpTimerRef.current) window.clearTimeout(followUpTimerRef.current);
+                followUpTimerRef.current = window.setTimeout(() => {
+                  if (voiceLoopRef.current && !isMuted) {
+                    void startListeningRef.current();
+                  }
+                }, 350);
+              }
             },
             onError: (err) => {
               setVoiceError(err);
@@ -433,6 +530,8 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
     ]);
   }, [stopSpeaking, expressionController, animator]);
 
+  const startListeningRef = useRef<() => Promise<void>>(async () => {});
+
   const startListening = useCallback(async () => {
     setHasInteracted(true);
     setVoiceError(null);
@@ -474,17 +573,41 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
     setIsListening(started);
   }, [stopSpeaking, recognitionService, expressionController, animator, sendMessage]);
 
+  startListeningRef.current = startListening;
+
   const stopListening = useCallback(() => {
+    if (followUpTimerRef.current) window.clearTimeout(followUpTimerRef.current);
+    voiceLoopRef.current = false;
+    setIsVoiceLoopActive(false);
     recognitionService.stop();
     setIsListening(false);
   }, [recognitionService]);
 
   const cancelListening = useCallback(() => {
+    if (followUpTimerRef.current) window.clearTimeout(followUpTimerRef.current);
+    voiceLoopRef.current = false;
+    setIsVoiceLoopActive(false);
     recognitionService.cancel();
     setIsListening(false);
     setInterimTranscript("");
     expressionController.resetExpression();
   }, [recognitionService, expressionController]);
+
+  const startVoiceChat = useCallback(async () => {
+    voiceLoopRef.current = true;
+    setIsVoiceLoopActive(true);
+    await startListening();
+  }, [startListening]);
+
+  const stopVoiceChat = useCallback(() => {
+    if (followUpTimerRef.current) window.clearTimeout(followUpTimerRef.current);
+    voiceLoopRef.current = false;
+    setIsVoiceLoopActive(false);
+    recognitionService.cancel();
+    setIsListening(false);
+    setInterimTranscript("");
+    stopSpeaking();
+  }, [recognitionService, stopSpeaking]);
 
   const value: CharacterContextValue = {
     isEnabled,
@@ -502,10 +625,16 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
     isThinking,
     isListening,
     isSpeaking,
+    isVoiceLoopActive,
     isMuted,
     setIsMuted: (v: boolean) => {
       setIsMuted(v);
-      if (v) stopSpeaking();
+      if (v) {
+        if (followUpTimerRef.current) window.clearTimeout(followUpTimerRef.current);
+        voiceLoopRef.current = false;
+        setIsVoiceLoopActive(false);
+        stopSpeaking();
+      }
     },
     contextualEnabled,
     setContextualEnabled,
@@ -516,6 +645,14 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
     voiceError,
     speechRecognitionSupported: isSpeechRecognitionSupported(),
     speechSynthesisSupported: isSpeechSynthesisSupported(),
+    voicePreset,
+    setVoicePreset,
+    voicePitch,
+    setVoicePitch,
+    availableVoices,
+    selectedVoiceName,
+    setSelectedVoiceName,
+    previewVoice,
     destination,
     messages,
     diagnostics,
@@ -529,6 +666,8 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
     startListening,
     stopListening,
     cancelListening,
+    startVoiceChat,
+    stopVoiceChat,
     stopSpeaking,
     moveTo,
     triggerReaction,

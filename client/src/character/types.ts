@@ -23,7 +23,10 @@ export type CompanionAnimation =
   | "dancing"
   | "talking"
   | "thinking"
-  | "reacting";
+  | "reacting"
+  | "peeking"
+  | "headHurt"
+  | "wakingUp";
 
 export type MovementDestinationId =
   | "home-corner"

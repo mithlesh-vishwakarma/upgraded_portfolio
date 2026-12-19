@@ -13,7 +13,7 @@ const EMOTION_EXPRESSION_WEIGHTS: Record<CompanionEmotion, Record<string, number
   confused: { "Brows down": 0.45, sad: 0.25 },
   thinking: { "Brows down": 0.35, lookUp: 0.45 },
   laughing: { happy: 1.0, relaxed: 0.5, blink: 0.55 },
-  sleepy: { relaxed: 0.65, blink: 0.6 },
+  sleepy: { relaxed: 0.35, blink: 1.0 },
   blinking: { blink: 1.0 },
   talking: { relaxed: 0.25 },
 };
@@ -176,9 +176,13 @@ export class ExpressionController {
     const lerpSpeed = reducedMotion ? 18 : 10;
     const alpha = 1 - Math.exp(-lerpSpeed * clampedDelta);
 
-    // 1. Natural blinking (unless sleepy/laughing/blinking overrides it)
+    // 1. Natural blinking (unless sleepy/blinking overrides it)
     let autoBlinkWeight = 0;
-    if (!reducedMotion && this.activeEmotion !== "blinking") {
+    if (
+      !reducedMotion &&
+      this.activeEmotion !== "blinking" &&
+      this.activeEmotion !== "sleepy"
+    ) {
       this.blinkTimer += clampedDelta;
       if (!this.isBlinking && this.blinkTimer >= this.nextBlinkInterval) {
         this.isBlinking = true;

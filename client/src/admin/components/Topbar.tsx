@@ -5,7 +5,7 @@ const Topbar = () => {
     const { isDark, toggleTheme } = useAdminTheme();
 
     return (
-        <header className="h-20 bg-white dark:bg-slate-900 border-b border-gray-100 dark:border-slate-800 flex items-center justify-between px-8 sticky top-0 z-20 transition-colors duration-200">
+        <header className="h-20 shrink-0 bg-white dark:bg-slate-900 border-b border-gray-100 dark:border-slate-800 flex items-center justify-between px-8 z-20 transition-colors duration-200">
             <div className="flex items-center bg-gray-50 dark:bg-slate-800/80 border border-gray-100 dark:border-slate-700/60 rounded-2xl px-4 py-2 w-96 group focus-within:ring-2 focus-within:ring-yellow-400/20 focus-within:border-yellow-400 transition-all duration-200">
                 <Search className="w-5 h-5 text-gray-400 mr-3" />
                 <input 

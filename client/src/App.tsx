@@ -38,6 +38,7 @@ const ExperienceManager = lazy(() => import("./admin/pages/ExperienceManager"));
 const EducationManager = lazy(() => import("./admin/pages/EducationManager"));
 const SkillManager = lazy(() => import("./admin/pages/SkillManager"));
 const ResumeManager = lazy(() => import("./admin/pages/ResumeManager"));
+const TufrillaManager = lazy(() => import("./admin/pages/TufrillaManager"));
 
 // Accounting Module (admin only — self-contained under admin/accounts)
 const AccountsOverview = lazy(() => import("./admin/accounts/pages/AccountsOverview"));
@@ -74,7 +75,7 @@ const AppContent = () => {
   const isAdminPath = location.pathname.startsWith("/admin");
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col relative overflow-x-hidden">
       {!isAdminPath && <Header />}
       {!isAdminPath && (
         <SplashCursor
@@ -126,6 +127,7 @@ const AppContent = () => {
               <Route path="education" element={<EducationManager />} />
               <Route path="skills" element={<SkillManager />} />
               <Route path="resume" element={<ResumeManager />} />
+              <Route path="tufrilla" element={<TufrillaManager />} />
 
               {/* Accounting Module — admin only */}
               <Route path="accounts" element={<AccountsOverview />} />

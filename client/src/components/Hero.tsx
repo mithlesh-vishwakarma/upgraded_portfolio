@@ -141,10 +141,10 @@ const Hero = () => {
                 animate={{ opacity: [0.65, 1, 0.65] }}
                 transition={{ duration: 2.8, repeat: Infinity, ease: "easeInOut" }}
                 className="inline-flex items-center gap-2 text-xs text-yellow-300/90 hover:text-yellow-300 transition-colors cursor-pointer"
-                title="Click to call Tufrilla"
+                title="Click to say hi to Tufrilla"
               >
                 <span className="w-2 h-2 rounded-full bg-yellow-400 animate-pulse" />
-                <span>Tufrilla is here for you — click to chat or ask anything</span>
+                <span>Tufrilla is here for you — click her to say hi!</span>
               </motion.button>
             </div>
 

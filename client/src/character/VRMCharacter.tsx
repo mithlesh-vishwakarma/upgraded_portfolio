@@ -164,24 +164,32 @@ export const VRMCharacter: React.FC<VRMCharacterProps> = ({
 
     const effectiveDelta = Math.min(delta, 0.05);
 
-    // Smoothly rotate toward target facing direction
+    const isTalking = animator.getState() === "talking";
+    const targetFacingY = isTalking ? 0 : facingY;
+
+    // Smoothly rotate toward target facing direction (face front when talking)
     vrm.scene.rotation.y = THREE.MathUtils.lerp(
       vrm.scene.rotation.y,
-      facingY,
+      targetFacingY,
       1 - Math.exp(-6 * effectiveDelta)
     );
 
-    // Global cursor eye & head tracking (360° camera-aware so back/side views never invert left/right)
-    const rawGaze = globalPointerRef.current;
-    camRightVec.current.set(1, 0, 0).applyQuaternion(camera.quaternion);
-    invSceneQuat.current.copy(vrm.scene.quaternion).invert();
-    localRightVec.current.copy(camRightVec.current).applyQuaternion(invSceneQuat.current);
-    // In VRM local space (-Z forward), screen-right corresponds to -X; dot with (-1, 0, 0)
-    const yawSign = -localRightVec.current.x;
-    adjustedGaze.current.set(
-      THREE.MathUtils.clamp(rawGaze.x * yawSign, -1, 1),
-      rawGaze.y
-    );
+    if (isTalking) {
+      // Face straight ahead at the visitor while talking; pause cursor tracking
+      adjustedGaze.current.set(0, 0);
+    } else {
+      // Global cursor eye & head tracking (360° camera-aware so back/side views never invert left/right)
+      const rawGaze = globalPointerRef.current;
+      camRightVec.current.set(1, 0, 0).applyQuaternion(camera.quaternion);
+      invSceneQuat.current.copy(vrm.scene.quaternion).invert();
+      localRightVec.current.copy(camRightVec.current).applyQuaternion(invSceneQuat.current);
+      // In VRM local space (-Z forward), screen-right corresponds to -X; dot with (-1, 0, 0)
+      const yawSign = -localRightVec.current.x;
+      adjustedGaze.current.set(
+        THREE.MathUtils.clamp(rawGaze.x * yawSign, -1, 1),
+        rawGaze.y
+      );
+    }
 
     expressionController.setGaze(adjustedGaze.current.x, adjustedGaze.current.y);
     lipSyncController.update(effectiveDelta, reducedMotion);
