@@ -113,11 +113,11 @@ const Header: React.FC = () => {
 
   return (
     <header className="fixed w-full top-0 left-0 z-50 bg-gray-900 shadow-[0_4px_15px_#6b5815]">
-      <div className="container mx-auto px-4 lg:px-16 py-4 flex items-center justify-between lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center lg:gap-8">
+      <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center lg:gap-8">
         {/* Left Desktop Navigation Menu (About & Projects) */}
         {!isMobile && (
           <motion.nav
-            className="hidden lg:flex items-center justify-end space-x-4"
+            className="hidden lg:flex w-full items-center justify-start gap-6"
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.8, delay: 0.3 }}
@@ -168,7 +168,7 @@ const Header: React.FC = () => {
         {/* Right Desktop Navigation Menu (Contact & Notes) */}
         {!isMobile && (
           <motion.nav
-            className="hidden lg:flex items-center justify-start space-x-4"
+            className="hidden lg:flex w-full items-center justify-end gap-6"
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.8, delay: 0.3 }}
@@ -187,7 +187,7 @@ const Header: React.FC = () => {
               exit={{ opacity: 0, y: -10 }}
               transition={{ duration: 0.2 }}
             >
-              <nav className="container mx-auto py-4 px-4 space-y-1">
+              <nav className="max-w-6xl mx-auto py-4 px-6 space-y-1">
                 {visibleMenuItems.map((item, index) => {
                   if (item.children) {
                     return (

@@ -36,7 +36,7 @@ const Hero = () => {
 
   return (
     <div className="relative flex items-center justify-center p-4 md:p-8 pt-32 pb-16 md:pt-40 md:pb-18">
-      <div className="container mx-auto px-4 md:px-8 py-8 flex items-center justify-center max-w-6xl relative z-10">
+      <div className="w-full max-w-6xl mx-auto px-6 py-8 flex items-center justify-center relative z-10">
         <div className="flex flex-col md:flex-row items-center justify-center w-full gap-8 md:gap-12">
           {/* Image Section */}
           <motion.div
