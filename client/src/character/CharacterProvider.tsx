@@ -177,6 +177,10 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
   const greetedRoutesRef = useRef<Set<string>>(new Set(["/"]));
   const moveTimeoutRef = useRef<number | null>(null);
   const requestAbortRef = useRef<AbortController | null>(null);
+  const streamRafRef = useRef<number | null>(null);
+  const pendingStreamTextRef = useRef<{ id: string; text: string } | null>(null);
+  const destinationRef = useRef<MovementDestinationId>("hero-stage");
+  destinationRef.current = destination;
 
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
@@ -209,7 +213,14 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
 
       const targetAnim = MOVEMENT_DESTINATIONS[dest]?.defaultAnimation || "idle";
       moveTimeoutRef.current = window.setTimeout(() => {
-        animator.setState(targetAnim, { force: true, durationSeconds: targetAnim === "waving" ? 1.6 : 0, returnTo: "idle" });
+        // Never yank the character out of an active thinking/talking conversation
+        const current = animator.getState();
+        if (current === "thinking" || current === "talking") return;
+        animator.setState(targetAnim, {
+          force: true,
+          durationSeconds: targetAnim === "waving" ? 1.6 : 0,
+          returnTo: "idle",
+        });
       }, 1250);
     },
     [movementEnabled, destination, animator]
@@ -230,7 +241,7 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
     if (path.startsWith("/admin")) return;
 
     const targetDest = getDestinationForRoute(path);
-    if (movementEnabled && targetDest !== destination) {
+    if (movementEnabled && targetDest !== destinationRef.current) {
       moveTo(targetDest);
     }
 
@@ -252,13 +263,22 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
         },
       ]);
     }
-  }, [location.pathname, isEnabled, contextualEnabled, movementEnabled]);
+  }, [
+    location.pathname,
+    isEnabled,
+    contextualEnabled,
+    movementEnabled,
+    moveTo,
+    expressionController,
+    animator,
+  ]);
 
   // Cleanup on unmount
   useEffect(() => {
     return () => {
       if (moveTimeoutRef.current) window.clearTimeout(moveTimeoutRef.current);
       if (followUpTimerRef.current) window.clearTimeout(followUpTimerRef.current);
+      if (streamRafRef.current !== null) cancelAnimationFrame(streamRafRef.current);
       requestAbortRef.current?.abort();
       voiceLoopRef.current = false;
       recognitionService.cancel();
@@ -341,20 +361,28 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
     });
   }, [synthesisService, lipSyncController, animator]);
 
-  // Automatically summon Tufrilla from a random side shortly after page load (without opening chat)
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      summonTufrilla();
-    }, 900);
-    return () => window.clearTimeout(timer);
-  }, [summonTufrilla]);
+  // Do NOT auto-download the ~25 MB VRM on initial page load.
+  // Visitors explicitly summon Tufrilla via the lightweight launcher button.
 
   const cancelPendingRequest = useCallback(() => {
+    if (streamRafRef.current !== null) {
+      cancelAnimationFrame(streamRafRef.current);
+      streamRafRef.current = null;
+    }
+    pendingStreamTextRef.current = null;
     if (requestAbortRef.current) {
       requestAbortRef.current.abort();
       requestAbortRef.current = null;
     }
     setIsThinking(false);
+    // Ensure character never remains stuck in "thinking" or "talking" after cancellation
+    const activeAnim = animator.getState();
+    if (activeAnim === "thinking" || activeAnim === "talking") {
+      animator.setState("idle", { force: true });
+    }
+    if (expressionController.getEmotion() === "thinking" || expressionController.getEmotion() === "talking") {
+      expressionController.setEmotion("neutral");
+    }
     setMessages((prev) =>
       prev.some((m) => m.isStreaming)
         ? prev.filter((m) => !(m.isStreaming && !m.text.trim())).map((m) =>
@@ -362,7 +390,7 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
           )
         : prev
     );
-  }, []);
+  }, [animator, expressionController]);
 
   const dismissTufrilla = useCallback(() => {
     cancelPendingRequest();
@@ -387,34 +415,6 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
     setIsLoadingModel(false);
     setModelError(msg);
   }, []);
-
-  const speakText = useCallback(
-    (text: string) => {
-      if (isMuted || !hasInteracted || !isSpeechSynthesisSupported()) return;
-
-      synthesisService.speak(text, {
-        onStart: () => {
-          setIsSpeaking(true);
-          lipSyncController.startSpeech();
-          animator.setState("talking", { force: true });
-        },
-        onBoundary: () => {
-          lipSyncController.pulseWordBoundary();
-        },
-        onEnd: () => {
-          setIsSpeaking(false);
-          lipSyncController.stopSpeech();
-          animator.setState("idle", { force: true });
-        },
-        onError: (err) => {
-          setVoiceError(err);
-          setIsSpeaking(false);
-          lipSyncController.stopSpeech();
-        },
-      });
-    },
-    [isMuted, hasInteracted, synthesisService, lipSyncController, animator]
-  );
 
   const sendMessage = useCallback(
     async (text: string, _fromVoice = false) => {
@@ -459,6 +459,16 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
       expressionController.setEmotion("thinking");
       animator.setState("thinking", { force: true });
 
+      const flushPendingStreamToken = () => {
+        streamRafRef.current = null;
+        const pending = pendingStreamTextRef.current;
+        if (!pending || abortController.signal.aborted) return;
+        pendingStreamTextRef.current = null;
+        setMessages((prev) =>
+          prev.map((m) => (m.id === pending.id ? { ...m, text: pending.text } : m))
+        );
+      };
+
       try {
         const reply = await streamAssistantMessage(trimmed, history, location.pathname, {
           signal: abortController.signal,
@@ -481,14 +491,20 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
                 },
               ]);
             } else {
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === streamMsgId ? { ...m, text: partialText } : m
-                )
-              );
+              // Batch token state updates to at most once per animation frame
+              pendingStreamTextRef.current = { id: streamMsgId, text: partialText };
+              if (streamRafRef.current === null) {
+                streamRafRef.current = requestAnimationFrame(flushPendingStreamToken);
+              }
             }
           },
         });
+
+        if (streamRafRef.current !== null) {
+          cancelAnimationFrame(streamRafRef.current);
+          streamRafRef.current = null;
+        }
+        pendingStreamTextRef.current = null;
 
         if (abortController.signal.aborted) return;
 
@@ -511,9 +527,17 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
         });
 
         expressionController.setEmotion(reply.emotion);
+        // When muted, give "talking" a finite reading duration so Tufrilla never stays stuck talking
+        const willSpeak = !isMuted && hasInteracted && isSpeechSynthesisSupported();
+        const talkingDuration =
+          reply.animation === "talking"
+            ? willSpeak
+              ? 0
+              : Math.min(6, Math.max(2, reply.reply.length * 0.045))
+            : 2.2;
         animator.setState(reply.animation, {
           force: true,
-          durationSeconds: reply.animation === "talking" ? 0 : 2.2,
+          durationSeconds: talkingDuration,
           returnTo: "idle",
         });
 
@@ -525,7 +549,7 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
           navigate(reply.navigationAction.path);
         }
 
-        if (!isMuted) {
+        if (willSpeak) {
           // Speak aloud after user interaction
           synthesisService.speak(reply.response, {
             onStart: () => {
@@ -552,10 +576,17 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
               setVoiceError(err);
               setIsSpeaking(false);
               lipSyncController.stopSpeech();
+              animator.setState("idle", { force: true });
             },
           });
         }
       } catch (err: any) {
+        if (streamRafRef.current !== null) {
+          cancelAnimationFrame(streamRafRef.current);
+          streamRafRef.current = null;
+        }
+        pendingStreamTextRef.current = null;
+
         // Ignore intentional cancellations from visitor interruption
         if (
           abortController.signal.aborted ||
@@ -567,12 +598,17 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
         }
         expressionController.setEmotion("sad");
         animator.setState("reacting", { force: true, durationSeconds: 1.5, returnTo: "idle" });
+        const errorText =
+          typeof err?.message === "string" &&
+          (err?.name === "AssistantHttpError" || /timed out/i.test(err.message))
+            ? err.message
+            : "Sorry, I had trouble reaching the server. Please try again in a moment!";
         setMessages((prev) => [
           ...prev.filter((m) => m.id !== streamMsgId),
           {
             id: `err-${Date.now()}`,
             role: "assistant",
-            text: "Sorry, I had trouble reaching the server. Please try again in a moment!",
+            text: errorText,
             timestamp: Date.now(),
             emotion: "sad",
           },
@@ -585,7 +621,6 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
       }
     },
     [
-      isThinking,
       stopSpeaking,
       messages,
       expressionController,
@@ -595,6 +630,7 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
       moveTo,
       navigate,
       isMuted,
+      hasInteracted,
       synthesisService,
       lipSyncController,
     ]
@@ -695,25 +731,8 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
     stopSpeaking();
   }, [recognitionService, stopSpeaking]);
 
-  const value: CharacterContextValue = {
-    isEnabled,
-    setIsEnabled,
-    isSummoned,
-    entranceMode,
-    summonTufrilla,
-    dismissTufrilla,
-    isChatOpen,
-    setIsChatOpen,
-    isMinimized,
-    setIsMinimized,
-    isLoadingModel,
-    modelError,
-    isThinking,
-    isListening,
-    isSpeaking,
-    isVoiceLoopActive,
-    isMuted,
-    setIsMuted: (v: boolean) => {
+  const handleSetIsMuted = useCallback(
+    (v: boolean) => {
       setIsMuted(v);
       if (v) {
         if (followUpTimerRef.current) window.clearTimeout(followUpTimerRef.current);
@@ -722,45 +741,121 @@ export const CharacterProvider: React.FC<{ children: React.ReactNode }> = ({
         stopSpeaking();
       }
     },
-    contextualEnabled,
-    setContextualEnabled,
-    movementEnabled,
-    setMovementEnabled,
-    reducedMotion,
-    interimTranscript,
-    voiceError,
-    speechRecognitionSupported: isSpeechRecognitionSupported(),
-    speechSynthesisSupported: isSpeechSynthesisSupported(),
-    voicePreset,
-    setVoicePreset,
-    voicePitch,
-    setVoicePitch,
-    availableVoices,
-    selectedVoiceName,
-    setSelectedVoiceName,
-    previewVoice,
-    destination,
-    messages,
-    diagnostics,
-    expressionController,
-    animator,
-    lipSyncController,
-    handleModelLoaded,
-    handleModelError,
-    sendMessage,
-    cancelPendingRequest,
-    clearMessages,
-    startListening,
-    stopListening,
-    cancelListening,
-    startVoiceChat,
-    stopVoiceChat,
-    stopSpeaking,
-    moveTo,
-    triggerReaction,
-  };
+    [stopSpeaking]
+  );
 
-  void speakText;
+  const speechRecognitionSupported = isSpeechRecognitionSupported();
+  const speechSynthesisSupported = isSpeechSynthesisSupported();
+
+  const value = useMemo<CharacterContextValue>(
+    () => ({
+      isEnabled,
+      setIsEnabled,
+      isSummoned,
+      entranceMode,
+      summonTufrilla,
+      dismissTufrilla,
+      isChatOpen,
+      setIsChatOpen,
+      isMinimized,
+      setIsMinimized,
+      isLoadingModel,
+      modelError,
+      isThinking,
+      isListening,
+      isSpeaking,
+      isVoiceLoopActive,
+      isMuted,
+      setIsMuted: handleSetIsMuted,
+      contextualEnabled,
+      setContextualEnabled,
+      movementEnabled,
+      setMovementEnabled,
+      reducedMotion,
+      interimTranscript,
+      voiceError,
+      speechRecognitionSupported,
+      speechSynthesisSupported,
+      voicePreset,
+      setVoicePreset,
+      voicePitch,
+      setVoicePitch,
+      availableVoices,
+      selectedVoiceName,
+      setSelectedVoiceName,
+      previewVoice,
+      destination,
+      messages,
+      diagnostics,
+      expressionController,
+      animator,
+      lipSyncController,
+      handleModelLoaded,
+      handleModelError,
+      sendMessage,
+      cancelPendingRequest,
+      clearMessages,
+      startListening,
+      stopListening,
+      cancelListening,
+      startVoiceChat,
+      stopVoiceChat,
+      stopSpeaking,
+      moveTo,
+      triggerReaction,
+    }),
+    [
+      isEnabled,
+      isSummoned,
+      entranceMode,
+      summonTufrilla,
+      dismissTufrilla,
+      isChatOpen,
+      isMinimized,
+      isLoadingModel,
+      modelError,
+      isThinking,
+      isListening,
+      isSpeaking,
+      isVoiceLoopActive,
+      isMuted,
+      handleSetIsMuted,
+      contextualEnabled,
+      movementEnabled,
+      reducedMotion,
+      interimTranscript,
+      voiceError,
+      speechRecognitionSupported,
+      speechSynthesisSupported,
+      voicePreset,
+      setVoicePreset,
+      voicePitch,
+      setVoicePitch,
+      availableVoices,
+      selectedVoiceName,
+      setSelectedVoiceName,
+      previewVoice,
+      destination,
+      messages,
+      diagnostics,
+      expressionController,
+      animator,
+      lipSyncController,
+      handleModelLoaded,
+      handleModelError,
+      sendMessage,
+      cancelPendingRequest,
+      clearMessages,
+      startListening,
+      stopListening,
+      cancelListening,
+      startVoiceChat,
+      stopVoiceChat,
+      stopSpeaking,
+      moveTo,
+      triggerReaction,
+    ]
+  );
 
   return (
     <CharacterContext.Provider value={value}>

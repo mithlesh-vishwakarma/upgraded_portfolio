@@ -116,9 +116,11 @@ export const CharacterCanvas: React.FC<CharacterCanvasProps> = ({
 
   if (!webglSupported) {
     return (
-      <div
-        onClick={onDoubleClick}
-        className="w-full h-full flex flex-col items-center justify-center rounded-2xl bg-slate-900/90 border border-yellow-500/30 p-4 text-center cursor-pointer"
+      <button
+        type="button"
+        onClick={onInteract ?? onDoubleClick}
+        className="w-full h-full flex flex-col items-center justify-center rounded-2xl bg-slate-900/90 border border-yellow-500/30 p-4 text-center cursor-pointer focus:outline-none focus:ring-2 focus:ring-yellow-400"
+        aria-label="Open Tufrilla chat (3D view unavailable)"
       >
         <div className="w-14 h-14 rounded-full bg-yellow-400/20 border border-yellow-400/50 flex items-center justify-center text-yellow-400 font-bold text-xl mb-2">
           T
@@ -127,13 +129,22 @@ export const CharacterCanvas: React.FC<CharacterCanvasProps> = ({
         <p className="text-[11px] text-gray-400 mt-1">
           3D view unavailable (WebGL disabled). Click to chat!
         </p>
-      </div>
+      </button>
     );
   }
 
   return (
     <div
       ref={containerRef}
+      role="button"
+      tabIndex={0}
+      aria-label="Tufrilla 3D companion. Click or press Enter to toggle chat."
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onInteract?.();
+        }
+      }}
       onPointerDown={(e) => {
         pointerDownPos.current = { x: e.clientX, y: e.clientY };
       }}
@@ -149,11 +160,10 @@ export const CharacterCanvas: React.FC<CharacterCanvasProps> = ({
         }
       }}
       onDoubleClick={onDoubleClick}
-      className="w-full h-full cursor-grab active:cursor-grabbing select-none"
-      title="Drag to rotate 360°, scroll to zoom, click to interact"
+      className="w-full h-full cursor-grab active:cursor-grabbing select-none rounded-2xl focus:outline-none focus:ring-2 focus:ring-yellow-400/70"
+      title="Drag to rotate 360°, scroll to zoom, click to chat"
     >
       <Canvas
-        shadows
         dpr={[1, 1.75]}
         camera={{ position: [0, 0.05, -3.85], fov: 36, near: 0.1, far: 30 }}
         gl={{
@@ -164,13 +174,7 @@ export const CharacterCanvas: React.FC<CharacterCanvasProps> = ({
         style={{ background: "transparent" }}
       >
         <ambientLight intensity={1.0} />
-        <directionalLight
-          position={[1.5, 2.5, -2.5]}
-          intensity={1.35}
-          castShadow
-          shadow-mapSize-width={512}
-          shadow-mapSize-height={512}
-        />
+        <directionalLight position={[1.5, 2.5, -2.5]} intensity={1.35} />
         <directionalLight position={[-1.5, 1.4, 2.2]} intensity={0.65} color="#fde047" />
         <CameraRig viewAngle={viewAngle} viewTrigger={viewTrigger} />
         <VRMCharacter

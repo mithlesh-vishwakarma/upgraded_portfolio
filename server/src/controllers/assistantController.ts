@@ -1,40 +1,24 @@
 import { Request, Response } from "express";
-import { generateAssistantReply } from "../services/assistantService";
+import { createRateLimiter } from "../config/security";
+import { ALLOWED_ROUTES, generateAssistantReply, isAllowedRoute } from "../services/assistantService";
 
-const RATE_WINDOW_MS = 60 * 1000;
-const MAX_REQUESTS_PER_WINDOW = 30;
-const MAX_TRACKED_IPS = 2000;
-const ipHits = new Map<string, number[]>();
+const assistantRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 20,
+  maxTrackedIps: 2000,
+  message: "Too many messages sent. Please wait a moment and try again.",
+});
 
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  // Prevent unbounded memory growth
-  if (ipHits.size > MAX_TRACKED_IPS) {
-    for (const [key, list] of ipHits.entries()) {
-      const fresh = list.filter((t) => now - t < RATE_WINDOW_MS);
-      if (fresh.length === 0) ipHits.delete(key);
-      else ipHits.set(key, fresh);
-    }
-  }
-
-  const timestamps = (ipHits.get(ip) || []).filter((t) => now - t < RATE_WINDOW_MS);
-  if (timestamps.length >= MAX_REQUESTS_PER_WINDOW) {
-    ipHits.set(ip, timestamps);
-    return true;
-  }
-  timestamps.push(now);
-  ipHits.set(ip, timestamps);
-  return false;
-}
-
-interface ParsedChatRequest {
+export interface ParsedChatRequest {
   message: string;
   history: Array<{ role: "user" | "assistant"; content: string }>;
   currentRoute: string;
 }
 
-function validateChatRequest(body: unknown): { ok: true; value: ParsedChatRequest } | { ok: false; error: string } {
-  if (!body || typeof body !== "object") {
+export function validateChatRequest(
+  body: unknown
+): { ok: true; value: ParsedChatRequest } | { ok: false; error: string } {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
     return { ok: false, error: "Invalid request body." };
   }
 
@@ -65,24 +49,27 @@ function validateChatRequest(body: unknown): { ok: true; value: ParsedChatReques
         }))
     : [];
 
-  const routeStr =
-    typeof currentRoute === "string" && currentRoute.startsWith("/")
-      ? currentRoute.slice(0, 80)
-      : "/";
+  // Strictly accept only verified public routes to prevent prompt injection
+  const normalizedRoute =
+    typeof currentRoute === "string" && isAllowedRoute(currentRoute.trim())
+      ? currentRoute.trim()
+      : ALLOWED_ROUTES[0];
 
   return {
     ok: true,
     value: {
       message: trimmed,
       history: sanitizedHistory,
-      currentRoute: routeStr,
+      currentRoute: normalizedRoute,
     },
   };
 }
 
 export const chatWithAssistant = async (req: Request, res: Response) => {
-  const clientIp = req.ip || req.socket.remoteAddress || "unknown";
-  if (isRateLimited(clientIp)) {
+  const clientIp = req.ip || req.socket?.remoteAddress || "unknown";
+  const rate = assistantRateLimiter.check(clientIp);
+  if (rate.limited) {
+    res.setHeader("Retry-After", String(rate.retryAfterSeconds));
     return res.status(429).json({
       message: "Too many messages sent. Please wait a moment and try again.",
     });
@@ -132,8 +119,10 @@ export const chatWithAssistant = async (req: Request, res: Response) => {
 };
 
 export const streamChatWithAssistant = async (req: Request, res: Response) => {
-  const clientIp = req.ip || req.socket.remoteAddress || "unknown";
-  if (isRateLimited(clientIp)) {
+  const clientIp = req.ip || req.socket?.remoteAddress || "unknown";
+  const rate = assistantRateLimiter.check(clientIp);
+  if (rate.limited) {
+    res.setHeader("Retry-After", String(rate.retryAfterSeconds));
     return res.status(429).json({
       message: "Too many messages sent. Please wait a moment and try again.",
     });

@@ -2,7 +2,7 @@ import React from "react";
 import { Link } from "react-router-dom";
 import SEO from "../../components/SEO";
 import BackgroundPattern from "../../components/BackgroundPattern";
-import { CheckCircle, ArrowRight, HelpCircle, Globe, Zap, ShieldCheck } from "lucide-react";
+import { CheckCircle, ArrowRight, HelpCircle, ShieldCheck } from "lucide-react";
 import { SiWordpress } from "react-icons/si";
 
 const WordPressDevelopment: React.FC = () => {

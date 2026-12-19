@@ -34,7 +34,6 @@ import { formatDatePdf } from "../utils/dates";
 type Rgb = [number, number, number];
 
 const INK: Rgb = [11, 25, 44]; // Deep navy #0B192C
-const MUTED: Rgb = [100, 116, 139]; // Muted slate #64748B
 const LINE: Rgb = [226, 232, 240]; // Divider gray #E2E8F0
 const SOFT: Rgb = [241, 245, 249]; // Soft light gray #F1F5F9
 const ACCENT: Rgb = [255, 122, 0]; // Vibrant orange #FF7A00

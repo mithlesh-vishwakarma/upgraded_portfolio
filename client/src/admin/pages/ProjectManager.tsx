@@ -240,7 +240,7 @@ const ProjectManager = () => {
                     image: reader.result,
                     name: file.name
                 });
-                setFormData(prev => ({ ...prev, image_url: response.data.imageUrl }));
+                setFormData((prev: any) => ({ ...prev, image_url: response.data.imageUrl }));
                 showToast("Asset uploaded successfully", "success");
             } catch (err: any) {
                 console.error("Asset upload failure:", err);
@@ -274,7 +274,7 @@ const ProjectManager = () => {
     };
 
     const addFeature = () => {
-        setFormData(prev => ({ ...prev, features: [...(prev.features || []), ""] }));
+        setFormData((prev: any) => ({ ...prev, features: [...(prev.features || []), ""] }));
     };
 
     const handleFeatureChange = (index: number, value: string) => {

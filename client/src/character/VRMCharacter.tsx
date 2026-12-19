@@ -55,6 +55,10 @@ export const VRMCharacter: React.FC<VRMCharacterProps> = ({
   const { scene, gl, camera } = useThree();
   const vrmRef = useRef<VRM | null>(null);
   const loadedUrlRef = useRef<string | null>(null);
+  const onLoadedRef = useRef(onLoaded);
+  const onErrorRef = useRef(onError);
+  onLoadedRef.current = onLoaded;
+  onErrorRef.current = onError;
   const globalPointerRef = useRef(new THREE.Vector2(0, 0));
   const camRightVec = useRef(new THREE.Vector3());
   const localRightVec = useRef(new THREE.Vector3());
@@ -94,7 +98,7 @@ export const VRMCharacter: React.FC<VRMCharacterProps> = ({
 
         const vrm = gltf.userData.vrm as VRM | undefined;
         if (!vrm) {
-          onError("Invalid VRM model data.");
+          onErrorRef.current("Invalid VRM model data.");
           return;
         }
 
@@ -107,10 +111,6 @@ export const VRMCharacter: React.FC<VRMCharacterProps> = ({
 
         vrm.scene.traverse((obj) => {
           obj.frustumCulled = false;
-          if ((obj as THREE.Mesh).isMesh) {
-            obj.castShadow = true;
-            obj.receiveShadow = true;
-          }
         });
 
         vrm.scene.position.set(0, -0.85, 0);
@@ -130,7 +130,7 @@ export const VRMCharacter: React.FC<VRMCharacterProps> = ({
         animator.setState("waving", { force: true, durationSeconds: 2.0, returnTo: "idle" });
         expressionController.setEmotion("happy");
 
-        onLoaded({
+        onLoadedRef.current({
           vrmVersion: vrm.meta?.metaVersion === "0" ? "VRM 0.x" : "VRM 1.0",
           availableExpressions,
           availableHumanBones,
@@ -141,7 +141,7 @@ export const VRMCharacter: React.FC<VRMCharacterProps> = ({
       (err) => {
         if (cancelled) return;
         console.error("Failed to load VRM:", err);
-        onError("Could not load 3D companion model.");
+        onErrorRef.current("Could not load 3D companion model.");
       }
     );
 
@@ -156,7 +156,7 @@ export const VRMCharacter: React.FC<VRMCharacterProps> = ({
         loadedUrlRef.current = null;
       }
     };
-  }, [modelUrl, scene, expressionController, animator, onLoaded, onError]);
+  }, [modelUrl, scene, expressionController, animator]);
 
   useFrame((_, delta) => {
     const vrm = vrmRef.current;

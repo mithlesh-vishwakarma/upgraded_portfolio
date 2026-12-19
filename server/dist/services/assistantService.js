@@ -1,6 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ALLOWED_ROUTES = exports.ALLOWED_ACTIONS = exports.ALLOWED_ANIMATIONS = exports.ALLOWED_EMOTIONS = void 0;
+exports.getGeminiUsageStats = getGeminiUsageStats;
+exports.resetGeminiUsageStats = resetGeminiUsageStats;
 exports.clearPortfolioSnapshotCache = clearPortfolioSnapshotCache;
 exports.getPortfolioSnapshot = getPortfolioSnapshot;
 exports.detectExplicitNavigationTarget = detectExplicitNavigationTarget;
@@ -61,8 +63,33 @@ const DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite";
 const DEFAULT_TIMEOUT_MS = 12000;
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_REPLY_LENGTH = 800;
+const DEFAULT_GEMINI_DAILY_BUDGET = 1000;
 const SAFE_DEFAULT_REPLY = "Hi! I'm Tufrilla, OrdinaryCoder's AI companion. I can share verified details about Mithlesh's projects, skills, experience, education, or services.";
 let cachedSnapshot = null;
+let geminiUsageDay = new Date().toISOString().slice(0, 10);
+let geminiUsageCount = 0;
+function getGeminiUsageStats() {
+    const today = new Date().toISOString().slice(0, 10);
+    if (geminiUsageDay !== today) {
+        geminiUsageDay = today;
+        geminiUsageCount = 0;
+    }
+    const budget = Math.max(1, Number.parseInt(process.env.GEMINI_DAILY_BUDGET || String(DEFAULT_GEMINI_DAILY_BUDGET), 10) ||
+        DEFAULT_GEMINI_DAILY_BUDGET);
+    return { day: geminiUsageDay, count: geminiUsageCount, dailyBudget: budget };
+}
+function resetGeminiUsageStats() {
+    geminiUsageDay = new Date().toISOString().slice(0, 10);
+    geminiUsageCount = 0;
+}
+function consumeGeminiBudget() {
+    const stats = getGeminiUsageStats();
+    if (stats.count >= stats.dailyBudget) {
+        return false;
+    }
+    geminiUsageCount += 1;
+    return true;
+}
 /**
  * Static facts verified against the portfolio repository.
  * Dynamic lists (projects, skills, experience, education) are sourced from Supabase.
@@ -89,7 +116,7 @@ const STATIC_PORTFOLIO_FACTS = {
 function clearPortfolioSnapshotCache() {
     cachedSnapshot = null;
 }
-async function getPortfolioSnapshot() {
+async function getPortfolioSnapshot(client = supabase_1.supabase) {
     if (cachedSnapshot && Date.now() - cachedSnapshot.fetchedAt < CACHE_TTL_MS) {
         return cachedSnapshot;
     }
@@ -100,14 +127,20 @@ async function getPortfolioSnapshot() {
         experience: [],
         education: [],
     };
+    let hadError = false;
+    let successfulQueries = 0;
     try {
         const [projRes, skillRes, expRes, eduRes] = await Promise.all([
-            supabase_1.supabase.from("projects").select("name, short_description, tech_stack, live_url").limit(20),
-            supabase_1.supabase.from("skills").select("name, percentage").limit(50),
-            supabase_1.supabase.from("experience").select("role, company, duration").limit(20),
-            supabase_1.supabase.from("education").select("title, institution, year, grade").limit(20),
+            client.from("projects").select("name, short_description, tech_stack, live_url").limit(20),
+            client.from("skills").select("name, percentage").limit(50),
+            client.from("experience").select("role, company, duration").limit(20),
+            client.from("education").select("title, institution, year, grade").limit(20),
         ]);
-        if (!projRes.error && projRes.data) {
+        if (projRes.error) {
+            hadError = true;
+        }
+        else if (projRes.data) {
+            successfulQueries += 1;
             snapshot.projects = projRes.data.map((p) => ({
                 name: String(p.name || "").trim(),
                 description: String(p.short_description || "").trim(),
@@ -119,7 +152,11 @@ async function getPortfolioSnapshot() {
                 live_url: p.live_url ? String(p.live_url).trim() : undefined,
             })).filter((p) => p.name.length > 0);
         }
-        if (!skillRes.error && skillRes.data) {
+        if (skillRes.error) {
+            hadError = true;
+        }
+        else if (skillRes.data) {
+            successfulQueries += 1;
             snapshot.skills = skillRes.data
                 .map((s) => ({
                 name: String(s.name || "").trim(),
@@ -127,7 +164,11 @@ async function getPortfolioSnapshot() {
             }))
                 .filter((s) => s.name.length > 0);
         }
-        if (!expRes.error && expRes.data) {
+        if (expRes.error) {
+            hadError = true;
+        }
+        else if (expRes.data) {
+            successfulQueries += 1;
             snapshot.experience = expRes.data
                 .map((e) => ({
                 role: String(e.role || "").trim(),
@@ -136,7 +177,11 @@ async function getPortfolioSnapshot() {
             }))
                 .filter((e) => e.role.length > 0 && e.company.length > 0);
         }
-        if (!eduRes.error && eduRes.data) {
+        if (eduRes.error) {
+            hadError = true;
+        }
+        else if (eduRes.data) {
+            successfulQueries += 1;
             snapshot.education = eduRes.data
                 .map((ed) => ({
                 title: String(ed.title || "").trim(),
@@ -148,17 +193,22 @@ async function getPortfolioSnapshot() {
         }
     }
     catch {
-        // Keep empty arrays; prompt & fallback will distinguish unavailable info.
+        hadError = true;
+        if (process.env.NODE_ENV !== "test") {
+            console.warn("[assistant] Supabase snapshot query failed; skipping cache.");
+        }
     }
-    cachedSnapshot = snapshot;
+    // Only cache complete, error-free snapshots so transient DB failures never poison the cache
+    if (!hadError && successfulQueries === 4) {
+        cachedSnapshot = snapshot;
+    }
+    else if (hadError && process.env.NODE_ENV !== "test") {
+        console.warn(`[assistant] Partial/failed Supabase snapshot (${successfulQueries}/4 succeeded); not cached.`);
+    }
     return snapshot;
 }
 const ROUTE_INTENT_PATTERNS = [
-    { route: "/projects", pattern: /\b(projects?|work|case stud(?:y|ies)|portfolio items?)\b/i },
-    { route: "/about", pattern: /\b(about|bio|background|story)\b/i },
-    { route: "/contact", pattern: /\b(contact|reach out|hire|message|email page)\b/i },
-    { route: "/articles", pattern: /\b(articles?|blog|posts?)\b/i },
-    { route: "/resume-mithlesh", pattern: /\b(resume|cv)\b/i },
+    // Check specific service routes before generic /projects (\bwork\b)
     { route: "/web-development", pattern: /\bweb development\b/i },
     { route: "/wordpress-development", pattern: /\bwordpress\b/i },
     { route: "/saas-development", pattern: /\bsaas\b/i },
@@ -167,6 +217,11 @@ const ROUTE_INTENT_PATTERNS = [
     { route: "/ecommerce-development", pattern: /\b(ecommerce|e-commerce|store)\b/i },
     { route: "/web-app-development", pattern: /\bweb app\b/i },
     { route: "/android-app-development", pattern: /\bandroid\b/i },
+    { route: "/resume-mithlesh", pattern: /\b(resume|cv)\b/i },
+    { route: "/about", pattern: /\b(about|bio|background|story)\b/i },
+    { route: "/contact", pattern: /\b(contact|reach out|hire|message|email page)\b/i },
+    { route: "/articles", pattern: /\b(articles?|blog|posts?)\b/i },
+    { route: "/projects", pattern: /\b(projects?|work|case stud(?:y|ies)|portfolio items?)\b/i },
     { route: "/", pattern: /\b(home|homepage|home page|start page|main page)\b/i },
 ];
 const EXPLICIT_NAV_VERB_PATTERN = /^\s*(?:please\s+|can you\s+|could you\s+|would you\s+|hey\s+\w+,?\s+|hi\s+\w+,?\s+|ok(?:ay)?,?\s+|sure,?\s+)?(?:go to|open|show me|show|take me to|take me|navigate to|navigate|visit|head to|bring me to)\b/i;
@@ -433,6 +488,7 @@ function buildKnowledgeBaseReply(message, snapshot) {
     }, "knowledge-base", message);
 }
 function buildSystemPrompt(snapshot, currentRoute) {
+    const safeRoute = isAllowedRoute(currentRoute) ? currentRoute : "/";
     const unavailableNotes = [];
     if (snapshot.projects.length === 0)
         unavailableNotes.push("projects");
@@ -460,7 +516,7 @@ Verified Portfolio Facts:
 - Live DB Experience: ${JSON.stringify(snapshot.experience)}
 - Live DB Education: ${JSON.stringify(snapshot.education)}
 ${unavailableNotes.length > 0 ? `- Unavailable DB sections: ${unavailableNotes.join(", ")}` : ""}
-- Current visitor route: ${currentRoute}
+- Current visitor route: ${safeRoute}
 
 Return ONLY valid JSON matching this exact schema:
 {
@@ -504,6 +560,9 @@ async function queryGemini(systemPrompt, message, history, options) {
     const apiKey = options.apiKeyOverride ?? process.env.GEMINI_API_KEY;
     if (!apiKey || !apiKey.trim()) {
         return { rawText: null, status: null, ttftMs: null, llmMs: 0, errorType: "missing-key" };
+    }
+    if (!consumeGeminiBudget()) {
+        return { rawText: null, status: null, ttftMs: null, llmMs: 0, errorType: "budget-exceeded" };
     }
     const model = options.modelOverride || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
     const timeoutMs = options.timeoutMs ?? Number(process.env.GEMINI_TIMEOUT_MS || DEFAULT_TIMEOUT_MS);
@@ -555,24 +614,43 @@ async function queryGemini(systemPrompt, message, history, options) {
             const decoder = new TextDecoder();
             let buffer = "";
             let fullText = "";
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done)
-                    break;
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split("\n");
-                buffer = lines.pop() || "";
-                for (const line of lines) {
-                    if (!line.startsWith("data: "))
-                        continue;
-                    const chunkJson = parseJsonSafely(line.slice(6));
-                    const textDelta = chunkJson?.candidates?.[0]?.content?.parts?.[0]?.text;
-                    if (typeof textDelta === "string" && textDelta.length > 0) {
-                        if (ttftMs === null)
-                            ttftMs = Date.now() - t0;
-                        fullText += textDelta;
-                        options.onToken?.(textDelta);
+            const processLine = (rawLine) => {
+                const line = rawLine.trimEnd();
+                if (!line.startsWith("data:"))
+                    return;
+                const dataStr = line.slice(5).trimStart();
+                const chunkJson = parseJsonSafely(dataStr);
+                const textDelta = chunkJson?.candidates?.[0]?.content?.parts?.[0]?.text;
+                if (typeof textDelta === "string" && textDelta.length > 0) {
+                    if (ttftMs === null)
+                        ttftMs = Date.now() - t0;
+                    fullText += textDelta;
+                    options.onToken?.(textDelta);
+                }
+            };
+            try {
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done)
+                        break;
+                    buffer += decoder.decode(value, { stream: true });
+                    const lines = buffer.split("\n");
+                    buffer = lines.pop() || "";
+                    for (const line of lines) {
+                        processLine(line);
                     }
+                }
+                // Flush any remaining buffered trailing SSE line
+                if (buffer.trim()) {
+                    processLine(buffer);
+                }
+            }
+            finally {
+                try {
+                    reader.releaseLock();
+                }
+                catch {
+                    // ignore if already released
                 }
             }
             return {
@@ -620,12 +698,17 @@ async function generateAssistantReply(message, history = [], currentRoute = "/",
     let parseStatus = "fallback";
     if (geminiResult.rawText) {
         const parsed = parseJsonSafely(geminiResult.rawText);
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const hasValidReply = parsed &&
+            typeof parsed === "object" &&
+            !Array.isArray(parsed) &&
+            typeof parsed.reply === "string" &&
+            parsed.reply.trim().length > 0;
+        if (hasValidReply) {
             finalResponse = sanitizeAssistantResponse(parsed, "llm", message);
             parseStatus = "ok";
         }
         else {
-            parseStatus = "invalid-json";
+            parseStatus = parsed ? "invalid-schema" : "invalid-json";
             finalResponse = buildKnowledgeBaseReply(message, snapshot);
         }
     }

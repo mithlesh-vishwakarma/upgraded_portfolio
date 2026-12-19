@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Send, Sparkles, X } from "lucide-react";
+import { Bot, Send, Sparkles, X } from "lucide-react";
 import { useCharacter } from "./CharacterProvider";
 import { CharacterVoiceControls } from "./CharacterVoiceControls";
 import type { EntranceMode } from "./MovementController";
@@ -108,14 +108,17 @@ export const CharacterController: React.FC = () => {
   const {
     isEnabled,
     isSummoned,
+    summonTufrilla,
     entranceMode,
     movementEnabled,
+    isLoadingModel,
+    modelError,
     isThinking,
     isListening,
     isSpeaking,
     messages,
     sendMessage,
-    startVoiceChat,
+    cancelPendingRequest,
     stopVoiceChat,
     interimTranscript,
     voiceError,
@@ -149,6 +152,28 @@ export const CharacterController: React.FC = () => {
   const headBumpCooldownUntilRef = useRef<number>(0);
   const lastActivityRef = useRef<number>(performance.now());
   const isSleepingRef = useRef(false);
+  const headerElRef = useRef<HTMLElement | null>(null);
+  const headerBottomRef = useRef<number>(72);
+  const bubbleInputRef = useRef<HTMLInputElement>(null);
+
+  // Cache header bottom measurement instead of calling getBoundingClientRect() inside rAF
+  useEffect(() => {
+    const updateHeaderBottom = () => {
+      const el = headerElRef.current ?? document.querySelector("header");
+      headerElRef.current = el;
+      headerBottomRef.current = el ? el.getBoundingClientRect().bottom : 72;
+    };
+    updateHeaderBottom();
+    window.addEventListener("resize", updateHeaderBottom, { passive: true });
+    return () => window.removeEventListener("resize", updateHeaderBottom);
+  }, []);
+
+  // Focus chat input when mini speech bubble opens
+  useEffect(() => {
+    if (isBubbleOpen) {
+      bubbleInputRef.current?.focus();
+    }
+  }, [isBubbleOpen]);
 
   const applyDomPos = (next: PagePos) => {
     posRef.current = next;
@@ -175,6 +200,8 @@ export const CharacterController: React.FC = () => {
       });
       if (wakeTimerRef.current) window.clearTimeout(wakeTimerRef.current);
       wakeTimerRef.current = window.setTimeout(() => {
+        // Do not clobber active speech/lip-sync or thinking state
+        if (animator.getState() === "talking" || animator.getState() === "thinking") return;
         expressionController.resetMouth();
         expressionController.setEmotion("happy");
       }, 1350);
@@ -197,18 +224,19 @@ export const CharacterController: React.FC = () => {
     };
   }, [animator, expressionController]);
 
-  // Close mini speech bubble & stop voice chat on Escape
+  // Close mini speech bubble, cancel pending request & stop voice chat on Escape
   useEffect(() => {
     if (!isBubbleOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        cancelPendingRequest();
         stopVoiceChat();
         setIsBubbleOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [isBubbleOpen, stopVoiceChat]);
+  }, [isBubbleOpen, cancelPendingRequest, stopVoiceChat]);
 
   // 2-stage entrance: 1) Shyly peek from edge/profile pic -> 2) Walk out onto page
   useEffect(() => {
@@ -341,8 +369,11 @@ export const CharacterController: React.FC = () => {
           const nextLeft = cur.left + (dx / dist) * step;
           const nextTop = cur.top + (dy / dist) * step;
 
-          const headerEl = document.querySelector("header");
-          const headerBottom = headerEl ? headerEl.getBoundingClientRect().bottom : 72;
+          const headerEl = headerElRef.current;
+          if (!headerEl) {
+            headerElRef.current = document.querySelector("header");
+          }
+          const headerBottom = headerBottomRef.current;
           const headScreenY = nextTop - window.scrollY + 34;
 
           if (dy < -0.5 && headScreenY <= headerBottom + 4 && now > headBumpCooldownUntilRef.current) {
@@ -466,7 +497,25 @@ export const CharacterController: React.FC = () => {
     return () => window.removeEventListener("resize", onResize);
   }, [isSummoned]);
 
-  if (!isEnabled || !isSummoned) return null;
+  if (!isEnabled) return null;
+
+  // Lightweight opt-in launcher avoids auto-downloading the ~25 MB VRM on initial page load
+  if (!isSummoned) {
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          summonTufrilla();
+          setIsBubbleOpen(true);
+        }}
+        className="fixed bottom-4 right-4 z-40 inline-flex items-center gap-2 rounded-full bg-gray-900/95 hover:bg-gray-800 border border-yellow-400/50 px-3.5 py-2.5 text-xs font-semibold text-white shadow-xl backdrop-blur-md transition-transform hover:scale-105 focus:outline-none focus:ring-2 focus:ring-yellow-400 focus:ring-offset-2 focus:ring-offset-slate-950"
+        aria-label="Launch Tufrilla AI companion"
+      >
+        <Bot className="w-4 h-4 text-yellow-400" />
+        <span>Ask Tufrilla</span>
+      </button>
+    );
+  }
 
   const latestAssistantMsg = [...messages]
     .reverse()
@@ -474,10 +523,11 @@ export const CharacterController: React.FC = () => {
 
   const handleBubbleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!bubbleInput.trim() || isThinking) return;
+    if (!bubbleInput.trim()) return;
     const text = bubbleInput;
     setBubbleInput("");
     lastActivityRef.current = performance.now();
+    // sendMessage automatically interrupts any previous in-flight request
     void sendMessage(text);
   };
 
@@ -485,15 +535,26 @@ export const CharacterController: React.FC = () => {
     <>
       {/* Mini Speech Bubble fixed at bottom-right when clicked */}
       {isBubbleOpen && (
-        <div className="fixed bottom-4 right-4 z-50 pointer-events-auto w-[calc(100vw-2rem)] sm:w-80 bg-gray-900/95 backdrop-blur-xl border border-yellow-400/40 rounded-2xl p-3 shadow-2xl text-xs">
+        <div
+          role="dialog"
+          aria-modal="false"
+          aria-label="Tufrilla AI companion chat"
+          className="fixed bottom-4 right-4 z-50 pointer-events-auto w-[calc(100vw-2rem)] sm:w-80 bg-gray-900/95 backdrop-blur-xl border border-yellow-400/40 rounded-2xl p-3 shadow-2xl text-xs"
+        >
           <div className="flex items-start justify-between gap-2 mb-2">
-            <p className="text-gray-100 leading-relaxed max-h-28 overflow-y-auto pr-1">
+            <p
+              aria-live="polite"
+              aria-atomic="false"
+              className="text-gray-100 leading-relaxed max-h-28 overflow-y-auto pr-1"
+            >
               {isThinking ? (
                 <span className="inline-flex items-center gap-1 text-yellow-300">
                   <Sparkles className="w-3 h-3 animate-spin" /> Thinking...
                 </span>
               ) : interimTranscript ? (
                 <span className="italic text-yellow-200">{interimTranscript}...</span>
+              ) : isLoadingModel && !modelError ? (
+                <span className="text-yellow-200">Loading 3D companion...</span>
               ) : (
                 latestAssistantMsg || "Hi! Ask me anything about OrdinaryCoder."
               )}
@@ -501,35 +562,44 @@ export const CharacterController: React.FC = () => {
             <button
               type="button"
               onClick={() => {
+                cancelPendingRequest();
                 stopVoiceChat();
                 setIsBubbleOpen(false);
               }}
-              className="p-0.5 text-gray-400 hover:text-white shrink-0"
+              className="p-0.5 text-gray-400 hover:text-white shrink-0 rounded focus:outline-none focus:ring-2 focus:ring-yellow-400"
               aria-label="Close speech bubble"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
 
+          {modelError && (
+            <p role="alert" className="text-[10px] text-amber-300 mb-1.5">
+              {modelError} Chat still works!
+            </p>
+          )}
+
           {voiceError && (
-            <p className="text-[10px] text-red-300 mb-1.5">{voiceError}</p>
+            <p role="alert" className="text-[10px] text-red-300 mb-1.5">{voiceError}</p>
           )}
 
           <form onSubmit={handleBubbleSubmit} className="flex items-center gap-1.5">
             <CharacterVoiceControls />
             <input
+              ref={bubbleInputRef}
               type="text"
               value={bubbleInput}
               onChange={(e) => setBubbleInput(e.target.value)}
               placeholder="Ask Tufrilla..."
-              maxLength={300}
-              className="flex-1 min-w-0 bg-white/5 border border-white/10 rounded-full px-3 py-1.5 text-xs text-white placeholder-gray-400 focus:outline-none focus:border-yellow-400/60"
+              aria-label="Message Tufrilla"
+              maxLength={600}
+              className="flex-1 min-w-0 bg-white/5 border border-white/10 rounded-full px-3 py-1.5 text-xs text-white placeholder-gray-400 focus:outline-none focus:border-yellow-400/60 focus:ring-1 focus:ring-yellow-400/60"
             />
             <button
               type="submit"
-              disabled={!bubbleInput.trim() || isThinking}
-              className="p-1.5 rounded-full bg-yellow-400 text-slate-900 hover:bg-yellow-300 disabled:opacity-40 transition-colors shrink-0"
-              aria-label="Send"
+              disabled={!bubbleInput.trim()}
+              className="p-1.5 rounded-full bg-yellow-400 text-slate-900 hover:bg-yellow-300 disabled:opacity-40 transition-colors shrink-0 focus:outline-none focus:ring-2 focus:ring-yellow-400"
+              aria-label="Send message"
             >
               <Send className="w-3.5 h-3.5" />
             </button>
@@ -573,16 +643,16 @@ export const CharacterController: React.FC = () => {
                 if (isSleepingRef.current) {
                   wakeUp();
                   setIsBubbleOpen(true);
-                  void startVoiceChat();
                   return;
                 }
 
                 lastActivityRef.current = performance.now();
                 triggerReaction("happy", "waving", 1.5);
+                // Open/close chat bubble only — never auto-request microphone permission on avatar click
                 if (!isBubbleOpen) {
                   setIsBubbleOpen(true);
-                  void startVoiceChat();
                 } else {
+                  cancelPendingRequest();
                   stopVoiceChat();
                   setIsBubbleOpen(false);
                 }

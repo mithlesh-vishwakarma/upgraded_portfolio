@@ -75,6 +75,7 @@ export class SpeechSynthesisService {
   private preferredVoiceName: string | null = null;
   private presetId: VoicePresetId = "chibi-little";
   private customPitch: number | null = null;
+  private isCanceling = false;
 
   public getAvailableVoices(): SpeechSynthesisVoice[] {
     if (!isSpeechSynthesisSupported()) return [];
@@ -142,22 +143,41 @@ export class SpeechSynthesisService {
       utterance.pitch = this.customPitch ?? preset.pitch;
       utterance.rate = preset.rate;
 
-      utterance.onstart = () => callbacks?.onStart?.();
-      utterance.onboundary = () => callbacks?.onBoundary?.();
+      utterance.onstart = () => {
+        if (this.currentUtterance !== utterance) return;
+        this.isCanceling = false;
+        callbacks?.onStart?.();
+      };
+      utterance.onboundary = () => {
+        if (this.currentUtterance !== utterance) return;
+        callbacks?.onBoundary?.();
+      };
       utterance.onend = () => {
+        if (this.currentUtterance !== utterance) return;
         this.currentUtterance = null;
+        this.isCanceling = false;
         callbacks?.onEnd?.();
       };
-      utterance.onerror = () => {
+      utterance.onerror = (event: SpeechSynthesisErrorEvent) => {
+        if (this.currentUtterance !== utterance) return;
+        const isCancel =
+          this.isCanceling ||
+          event?.error === "canceled" ||
+          event?.error === "interrupted";
         this.currentUtterance = null;
-        callbacks?.onError?.("Voice playback failed.");
+        this.isCanceling = false;
+        if (!isCancel) {
+          callbacks?.onError?.("Voice playback failed.");
+        }
         callbacks?.onEnd?.();
       };
 
+      this.isCanceling = false;
       this.currentUtterance = utterance;
       window.speechSynthesis.speak(utterance);
       return true;
     } catch {
+      this.isCanceling = false;
       callbacks?.onError?.("Speech synthesis unavailable.");
       callbacks?.onEnd?.();
       return false;
@@ -166,12 +186,21 @@ export class SpeechSynthesisService {
 
   public stop(): void {
     if (!isSpeechSynthesisSupported()) return;
+    this.isCanceling = true;
+    const prev = this.currentUtterance;
+    this.currentUtterance = null;
+    if (prev) {
+      prev.onstart = null;
+      prev.onboundary = null;
+      prev.onend = null;
+      prev.onerror = null;
+    }
     try {
       window.speechSynthesis.cancel();
     } catch {
       // ignore
     }
-    this.currentUtterance = null;
+    this.isCanceling = false;
   }
 
   public isSpeaking(): boolean {

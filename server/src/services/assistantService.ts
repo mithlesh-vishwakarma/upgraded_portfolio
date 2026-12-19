@@ -103,11 +103,42 @@ const DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite";
 const DEFAULT_TIMEOUT_MS = 12000;
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_REPLY_LENGTH = 800;
+const DEFAULT_GEMINI_DAILY_BUDGET = 1000;
 
 const SAFE_DEFAULT_REPLY =
   "Hi! I'm Tufrilla, OrdinaryCoder's AI companion. I can share verified details about Mithlesh's projects, skills, experience, education, or services.";
 
 let cachedSnapshot: PortfolioSnapshot | null = null;
+let geminiUsageDay = new Date().toISOString().slice(0, 10);
+let geminiUsageCount = 0;
+
+export function getGeminiUsageStats(): { day: string; count: number; dailyBudget: number } {
+  const today = new Date().toISOString().slice(0, 10);
+  if (geminiUsageDay !== today) {
+    geminiUsageDay = today;
+    geminiUsageCount = 0;
+  }
+  const budget = Math.max(
+    1,
+    Number.parseInt(process.env.GEMINI_DAILY_BUDGET || String(DEFAULT_GEMINI_DAILY_BUDGET), 10) ||
+      DEFAULT_GEMINI_DAILY_BUDGET
+  );
+  return { day: geminiUsageDay, count: geminiUsageCount, dailyBudget: budget };
+}
+
+export function resetGeminiUsageStats(): void {
+  geminiUsageDay = new Date().toISOString().slice(0, 10);
+  geminiUsageCount = 0;
+}
+
+function consumeGeminiBudget(): boolean {
+  const stats = getGeminiUsageStats();
+  if (stats.count >= stats.dailyBudget) {
+    return false;
+  }
+  geminiUsageCount += 1;
+  return true;
+}
 
 /**
  * Static facts verified against the portfolio repository.
@@ -137,7 +168,9 @@ export function clearPortfolioSnapshotCache(): void {
   cachedSnapshot = null;
 }
 
-export async function getPortfolioSnapshot(): Promise<PortfolioSnapshot> {
+export async function getPortfolioSnapshot(
+  client: typeof supabase = supabase
+): Promise<PortfolioSnapshot> {
   if (cachedSnapshot && Date.now() - cachedSnapshot.fetchedAt < CACHE_TTL_MS) {
     return cachedSnapshot;
   }
@@ -150,15 +183,21 @@ export async function getPortfolioSnapshot(): Promise<PortfolioSnapshot> {
     education: [],
   };
 
+  let hadError = false;
+  let successfulQueries = 0;
+
   try {
     const [projRes, skillRes, expRes, eduRes] = await Promise.all([
-      supabase.from("projects").select("name, short_description, tech_stack, live_url").limit(20),
-      supabase.from("skills").select("name, percentage").limit(50),
-      supabase.from("experience").select("role, company, duration").limit(20),
-      supabase.from("education").select("title, institution, year, grade").limit(20),
+      client.from("projects").select("name, short_description, tech_stack, live_url").limit(20),
+      client.from("skills").select("name, percentage").limit(50),
+      client.from("experience").select("role, company, duration").limit(20),
+      client.from("education").select("title, institution, year, grade").limit(20),
     ]);
 
-    if (!projRes.error && projRes.data) {
+    if (projRes.error) {
+      hadError = true;
+    } else if (projRes.data) {
+      successfulQueries += 1;
       snapshot.projects = projRes.data.map((p: any) => ({
         name: String(p.name || "").trim(),
         description: String(p.short_description || "").trim(),
@@ -170,7 +209,11 @@ export async function getPortfolioSnapshot(): Promise<PortfolioSnapshot> {
         live_url: p.live_url ? String(p.live_url).trim() : undefined,
       })).filter((p) => p.name.length > 0);
     }
-    if (!skillRes.error && skillRes.data) {
+
+    if (skillRes.error) {
+      hadError = true;
+    } else if (skillRes.data) {
+      successfulQueries += 1;
       snapshot.skills = skillRes.data
         .map((s: any) => ({
           name: String(s.name || "").trim(),
@@ -178,7 +221,11 @@ export async function getPortfolioSnapshot(): Promise<PortfolioSnapshot> {
         }))
         .filter((s) => s.name.length > 0);
     }
-    if (!expRes.error && expRes.data) {
+
+    if (expRes.error) {
+      hadError = true;
+    } else if (expRes.data) {
+      successfulQueries += 1;
       snapshot.experience = expRes.data
         .map((e: any) => ({
           role: String(e.role || "").trim(),
@@ -187,7 +234,11 @@ export async function getPortfolioSnapshot(): Promise<PortfolioSnapshot> {
         }))
         .filter((e) => e.role.length > 0 && e.company.length > 0);
     }
-    if (!eduRes.error && eduRes.data) {
+
+    if (eduRes.error) {
+      hadError = true;
+    } else if (eduRes.data) {
+      successfulQueries += 1;
       snapshot.education = eduRes.data
         .map((ed: any) => ({
           title: String(ed.title || "").trim(),
@@ -198,19 +249,25 @@ export async function getPortfolioSnapshot(): Promise<PortfolioSnapshot> {
         .filter((ed) => ed.title.length > 0 && ed.institution.length > 0);
     }
   } catch {
-    // Keep empty arrays; prompt & fallback will distinguish unavailable info.
+    hadError = true;
+    if (process.env.NODE_ENV !== "test") {
+      console.warn("[assistant] Supabase snapshot query failed; skipping cache.");
+    }
   }
 
-  cachedSnapshot = snapshot;
+  // Only cache complete, error-free snapshots so transient DB failures never poison the cache
+  if (!hadError && successfulQueries === 4) {
+    cachedSnapshot = snapshot;
+  } else if (hadError && process.env.NODE_ENV !== "test") {
+    console.warn(
+      `[assistant] Partial/failed Supabase snapshot (${successfulQueries}/4 succeeded); not cached.`
+    );
+  }
   return snapshot;
 }
 
 const ROUTE_INTENT_PATTERNS: Array<{ route: AllowedRoute; pattern: RegExp }> = [
-  { route: "/projects", pattern: /\b(projects?|work|case stud(?:y|ies)|portfolio items?)\b/i },
-  { route: "/about", pattern: /\b(about|bio|background|story)\b/i },
-  { route: "/contact", pattern: /\b(contact|reach out|hire|message|email page)\b/i },
-  { route: "/articles", pattern: /\b(articles?|blog|posts?)\b/i },
-  { route: "/resume-mithlesh", pattern: /\b(resume|cv)\b/i },
+  // Check specific service routes before generic /projects (\bwork\b)
   { route: "/web-development", pattern: /\bweb development\b/i },
   { route: "/wordpress-development", pattern: /\bwordpress\b/i },
   { route: "/saas-development", pattern: /\bsaas\b/i },
@@ -219,6 +276,11 @@ const ROUTE_INTENT_PATTERNS: Array<{ route: AllowedRoute; pattern: RegExp }> = [
   { route: "/ecommerce-development", pattern: /\b(ecommerce|e-commerce|store)\b/i },
   { route: "/web-app-development", pattern: /\bweb app\b/i },
   { route: "/android-app-development", pattern: /\bandroid\b/i },
+  { route: "/resume-mithlesh", pattern: /\b(resume|cv)\b/i },
+  { route: "/about", pattern: /\b(about|bio|background|story)\b/i },
+  { route: "/contact", pattern: /\b(contact|reach out|hire|message|email page)\b/i },
+  { route: "/articles", pattern: /\b(articles?|blog|posts?)\b/i },
+  { route: "/projects", pattern: /\b(projects?|work|case stud(?:y|ies)|portfolio items?)\b/i },
   { route: "/", pattern: /\b(home|homepage|home page|start page|main page)\b/i },
 ];
 
@@ -604,6 +666,7 @@ export function buildKnowledgeBaseReply(
 }
 
 function buildSystemPrompt(snapshot: PortfolioSnapshot, currentRoute: string): string {
+  const safeRoute = isAllowedRoute(currentRoute) ? currentRoute : "/";
   const unavailableNotes: string[] = [];
   if (snapshot.projects.length === 0) unavailableNotes.push("projects");
   if (snapshot.skills.length === 0) unavailableNotes.push("skills");
@@ -628,7 +691,7 @@ Verified Portfolio Facts:
 - Live DB Experience: ${JSON.stringify(snapshot.experience)}
 - Live DB Education: ${JSON.stringify(snapshot.education)}
 ${unavailableNotes.length > 0 ? `- Unavailable DB sections: ${unavailableNotes.join(", ")}` : ""}
-- Current visitor route: ${currentRoute}
+- Current visitor route: ${safeRoute}
 
 Return ONLY valid JSON matching this exact schema:
 {
@@ -647,7 +710,15 @@ interface GeminiCallResult {
   status: number | null;
   ttftMs: number | null;
   llmMs: number;
-  errorType: "none" | "missing-key" | "timeout" | "aborted" | "rate-limit" | "http-error" | "network-error";
+  errorType:
+    | "none"
+    | "missing-key"
+    | "budget-exceeded"
+    | "timeout"
+    | "aborted"
+    | "rate-limit"
+    | "http-error"
+    | "network-error";
 }
 
 function createCombinedSignal(
@@ -692,6 +763,10 @@ async function queryGemini(
   const apiKey = options.apiKeyOverride ?? process.env.GEMINI_API_KEY;
   if (!apiKey || !apiKey.trim()) {
     return { rawText: null, status: null, ttftMs: null, llmMs: 0, errorType: "missing-key" };
+  }
+
+  if (!consumeGeminiBudget()) {
+    return { rawText: null, status: null, ttftMs: null, llmMs: 0, errorType: "budget-exceeded" };
   }
 
   const model = options.modelOverride || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
@@ -752,22 +827,41 @@ async function queryGemini(
       let buffer = "";
       let fullText = "";
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
+      const processLine = (rawLine: string) => {
+        const line = rawLine.trimEnd();
+        if (!line.startsWith("data:")) return;
+        const dataStr = line.slice(5).trimStart();
+        const chunkJson = parseJsonSafely(dataStr) as any;
+        const textDelta = chunkJson?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (typeof textDelta === "string" && textDelta.length > 0) {
+          if (ttftMs === null) ttftMs = Date.now() - t0;
+          fullText += textDelta;
+          options.onToken?.(textDelta);
+        }
+      };
 
-        for (const line of lines) {
-          if (!line.startsWith("data: ")) continue;
-          const chunkJson = parseJsonSafely(line.slice(6)) as any;
-          const textDelta = chunkJson?.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (typeof textDelta === "string" && textDelta.length > 0) {
-            if (ttftMs === null) ttftMs = Date.now() - t0;
-            fullText += textDelta;
-            options.onToken?.(textDelta);
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+
+          for (const line of lines) {
+            processLine(line);
           }
+        }
+
+        // Flush any remaining buffered trailing SSE line
+        if (buffer.trim()) {
+          processLine(buffer);
+        }
+      } finally {
+        try {
+          reader.releaseLock();
+        } catch {
+          // ignore if already released
         }
       }
 
@@ -825,11 +919,18 @@ export async function generateAssistantReply(
 
   if (geminiResult.rawText) {
     const parsed = parseJsonSafely(geminiResult.rawText);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+    const hasValidReply =
+      parsed &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed) &&
+      typeof (parsed as Record<string, unknown>).reply === "string" &&
+      ((parsed as Record<string, unknown>).reply as string).trim().length > 0;
+
+    if (hasValidReply) {
       finalResponse = sanitizeAssistantResponse(parsed, "llm", message);
       parseStatus = "ok";
     } else {
-      parseStatus = "invalid-json";
+      parseStatus = parsed ? "invalid-schema" : "invalid-json";
       finalResponse = buildKnowledgeBaseReply(message, snapshot);
     }
   } else {

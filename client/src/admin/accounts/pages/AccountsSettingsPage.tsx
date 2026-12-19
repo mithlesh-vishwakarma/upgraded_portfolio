@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FileImage, PenTool, Save, Settings, Upload, X } from "lucide-react";
+import { PenTool, Save, Settings, Upload, X } from "lucide-react";
 import AccountsNav from "../components/AccountsNav";
 import { Button, Card, Field, Loading, SectionTitle, SelectInput, TextArea, TextInput } from "../components/FormControls";
 import { PageHeader } from "../components/StatCard";

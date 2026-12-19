@@ -19,7 +19,6 @@ const EMOTION_EXPRESSION_WEIGHTS: Record<CompanionEmotion, Record<string, number
 };
 
 const VISEME_EXPRESSIONS: VowelViseme[] = ["aa", "ih", "ou", "ee", "oh"];
-const LOOK_EXPRESSIONS = ["lookUp", "lookDown", "lookLeft", "lookRight"];
 
 /**
  * Controls Tufrilla's VRM expressionManager blendshapes, natural blinking,
@@ -52,11 +51,23 @@ export class ExpressionController {
   private gazeTarget = new THREE.Vector2(0, 0);
   private gazeCurrent = new THREE.Vector2(0, 0);
 
+  // Cached expression keys resolved once on attach (avoids per-frame lookups)
+  private cachedBlinkKey: string | null = null;
+  private cachedLookKeys: {
+    lookRight: string | null;
+    lookLeft: string | null;
+    lookUp: string | null;
+    lookDown: string | null;
+  } = { lookRight: null, lookLeft: null, lookUp: null, lookDown: null };
+  private cachedLookKeySet = new Set<string>();
+  private hasLookAtBones = false;
+
   public attach(vrm: VRM): string[] {
     this.vrm = vrm;
     this.availableExpressions.clear();
     this.currentWeights.clear();
     this.targetWeights.clear();
+    this.cachedLookKeySet.clear();
 
     const expressionMap = vrm.expressionManager?.expressionMap;
     if (expressionMap) {
@@ -67,6 +78,20 @@ export class ExpressionController {
       }
     }
 
+    this.cachedBlinkKey = this.resolveExpressionName("blink");
+    this.cachedLookKeys = {
+      lookRight: this.resolveExpressionName("lookRight"),
+      lookLeft: this.resolveExpressionName("lookLeft"),
+      lookUp: this.resolveExpressionName("lookUp"),
+      lookDown: this.resolveExpressionName("lookDown"),
+    };
+    for (const key of Object.values(this.cachedLookKeys)) {
+      if (key) this.cachedLookKeySet.add(key);
+    }
+
+    const humanBones = vrm.humanoid?.humanBones as Record<string, unknown> | undefined;
+    this.hasLookAtBones = Boolean(humanBones && (humanBones.leftEye || humanBones.rightEye));
+
     return Array.from(this.availableExpressions);
   }
 
@@ -76,6 +101,10 @@ export class ExpressionController {
     this.currentWeights.clear();
     this.targetWeights.clear();
     this.manualOverrides.clear();
+    this.cachedBlinkKey = null;
+    this.cachedLookKeys = { lookRight: null, lookLeft: null, lookUp: null, lookDown: null };
+    this.cachedLookKeySet.clear();
+    this.hasLookAtBones = false;
   }
 
   public getAvailableExpressions(): string[] {
@@ -199,9 +228,9 @@ export class ExpressionController {
       }
     }
 
-    // 2. Smooth gaze (VRM lookAt + LookUp/Down/Left/Right blendshapes)
+    // 2. Smooth gaze (avoid double-driving bone lookAt when model uses blendshapes without eye bones)
     this.gazeCurrent.lerp(this.gazeTarget, 1 - Math.exp(-9 * clampedDelta));
-    if (this.vrm.lookAt) {
+    if (this.vrm.lookAt && (this.hasLookAtBones || this.cachedLookKeySet.size === 0)) {
       this.vrm.lookAt.applier?.applyYawPitch(
         this.gazeCurrent.x * 16,
         this.gazeCurrent.y * 12
@@ -209,18 +238,21 @@ export class ExpressionController {
     }
 
     const lookWeights: Record<string, number> = {};
-    const lookRightKey = this.resolveExpressionName("lookRight");
-    const lookLeftKey = this.resolveExpressionName("lookLeft");
-    const lookUpKey = this.resolveExpressionName("lookUp");
-    const lookDownKey = this.resolveExpressionName("lookDown");
-
-    if (lookRightKey) lookWeights[lookRightKey] = Math.max(0, this.gazeCurrent.x) * 0.75;
-    if (lookLeftKey) lookWeights[lookLeftKey] = Math.max(0, -this.gazeCurrent.x) * 0.75;
-    if (lookUpKey) lookWeights[lookUpKey] = Math.max(0, this.gazeCurrent.y) * 0.75;
-    if (lookDownKey) lookWeights[lookDownKey] = Math.max(0, -this.gazeCurrent.y) * 0.75;
+    if (this.cachedLookKeys.lookRight) {
+      lookWeights[this.cachedLookKeys.lookRight] = Math.max(0, this.gazeCurrent.x) * 0.75;
+    }
+    if (this.cachedLookKeys.lookLeft) {
+      lookWeights[this.cachedLookKeys.lookLeft] = Math.max(0, -this.gazeCurrent.x) * 0.75;
+    }
+    if (this.cachedLookKeys.lookUp) {
+      lookWeights[this.cachedLookKeys.lookUp] = Math.max(0, this.gazeCurrent.y) * 0.75;
+    }
+    if (this.cachedLookKeys.lookDown) {
+      lookWeights[this.cachedLookKeys.lookDown] = Math.max(0, -this.gazeCurrent.y) * 0.75;
+    }
 
     // 3. Apply non-viseme expression weights smoothly
-    const blinkKey = this.resolveExpressionName("blink");
+    const blinkKey = this.cachedBlinkKey;
     for (const name of this.availableExpressions) {
       if (VISEME_EXPRESSIONS.includes(name as VowelViseme)) {
         // Blend emotion mouth shape (e.g., "surprised" -> "oh") with lip-sync viseme weight
@@ -235,7 +267,7 @@ export class ExpressionController {
       }
 
       let target = this.targetWeights.get(name) ?? 0;
-      if (LOOK_EXPRESSIONS.some((k) => this.resolveExpressionName(k) === name)) {
+      if (this.cachedLookKeySet.has(name)) {
         const gazeVal = lookWeights[name] ?? 0;
         target = Math.max(target, gazeVal);
       }

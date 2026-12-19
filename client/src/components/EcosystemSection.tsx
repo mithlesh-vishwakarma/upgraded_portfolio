@@ -40,7 +40,7 @@ const TiltCard: React.FC<TiltCardProps> = ({
   glowColor = "rgba(59, 130, 246, 0.4)"
 }) => {
   const cardRef = useRef<HTMLDivElement>(null);
-  const [isHovered, setIsHovered] = useState(false);
+  const [, setIsHovered] = useState(false);
 
   const x = useMotionValue(0);
   const y = useMotionValue(0);

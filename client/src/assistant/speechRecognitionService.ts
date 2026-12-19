@@ -66,6 +66,7 @@ export class SpeechRecognitionService {
     recognition.lang = "en-US";
 
     recognition.onresult = (event: any) => {
+      if (this.recognition !== recognition) return;
       let interim = "";
       let finalTranscript = "";
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -85,6 +86,7 @@ export class SpeechRecognitionService {
     };
 
     recognition.onerror = (event: any) => {
+      if (this.recognition !== recognition) return;
       this.active = false;
       const errCode = event?.error;
       if (errCode === "aborted") return;
@@ -98,6 +100,7 @@ export class SpeechRecognitionService {
     };
 
     recognition.onend = () => {
+      if (this.recognition !== recognition) return;
       this.active = false;
       this.recognition = null;
       callbacks.onEnd();
@@ -117,25 +120,34 @@ export class SpeechRecognitionService {
   }
 
   public stop(): void {
-    if (this.recognition && this.active) {
+    const prev = this.recognition;
+    this.recognition = null;
+    this.active = false;
+    if (prev) {
+      prev.onresult = null;
+      prev.onerror = null;
+      prev.onend = null;
       try {
-        this.recognition.stop();
+        prev.stop();
       } catch {
         // ignore
       }
     }
-    this.active = false;
   }
 
   public cancel(): void {
-    if (this.recognition) {
+    const prev = this.recognition;
+    this.recognition = null;
+    this.active = false;
+    if (prev) {
+      prev.onresult = null;
+      prev.onerror = null;
+      prev.onend = null;
       try {
-        this.recognition.abort();
+        prev.abort();
       } catch {
         // ignore
       }
     }
-    this.active = false;
-    this.recognition = null;
   }
 }

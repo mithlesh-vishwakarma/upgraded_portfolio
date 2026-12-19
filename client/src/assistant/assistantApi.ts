@@ -133,6 +133,35 @@ export async function sendAssistantMessage(
  * Only the validated `final` event is returned for emotion/animation/navigation execution.
  * Falls back to POST /api/assistant/chat if SSE fails, times out, errors, or ends incomplete.
  */
+export class AssistantHttpError extends Error {
+  public readonly status: number;
+  public readonly retryAfterSeconds?: number;
+
+  constructor(message: string, status: number, retryAfterSeconds?: number) {
+    super(message);
+    this.name = "AssistantHttpError";
+    this.status = status;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+const NON_RETRYABLE_STATUS_CODES = new Set([400, 401, 403, 413, 429]);
+
+function parseRetryAfterHeader(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const secs = Number.parseInt(trimmed, 10);
+    return secs > 0 ? secs : undefined;
+  }
+  const dateMs = Date.parse(trimmed);
+  if (!Number.isNaN(dateMs)) {
+    const diff = Math.ceil((dateMs - Date.now()) / 1000);
+    return diff > 0 ? diff : undefined;
+  }
+  return undefined;
+}
+
 export async function streamAssistantMessage(
   message: string,
   history: ConversationTurn[],
@@ -154,6 +183,7 @@ export async function streamAssistantMessage(
   let streamErrorMessage: string | null = null;
   let rawJsonBuffer = "";
   let lastEmittedReply = "";
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
 
   try {
     const res = await fetchFn(streamUrl, {
@@ -166,23 +196,31 @@ export async function streamAssistantMessage(
       signal,
     });
 
-    if (!res.ok || !res.body) {
+    if (!res.ok) {
+      const retryAfter = parseRetryAfterHeader(res.headers.get("Retry-After"));
+      if (NON_RETRYABLE_STATUS_CODES.has(res.status)) {
+        const msg =
+          res.status === 429
+            ? retryAfter
+              ? `Too many messages sent. Please wait ${retryAfter}s and try again.`
+              : "Too many messages sent. Please wait a moment and try again."
+            : res.status === 400
+            ? "Invalid message request. Please shorten or rephrase your message."
+            : `Assistant request rejected (HTTP ${res.status}).`;
+        throw new AssistantHttpError(msg, res.status, retryAfter);
+      }
       throw new Error(`SSE HTTP ${res.status}`);
     }
 
-    const reader = res.body.getReader();
+    if (!res.body) {
+      throw new Error("SSE response body missing");
+    }
+
+    reader = res.body.getReader();
     const decoder = new TextDecoder();
     let sseBuffer = "";
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      sseBuffer += "";
-      const chunk = decoder.decode(value, { stream: true });
-      const { events, rest } = parseSseBuffer(sseBuffer, chunk);
-      sseBuffer = rest;
-
+    const handleEvents = (events: ReturnType<typeof parseSseBuffer>["events"], emitTokens: boolean) => {
       for (const evt of events) {
         const parsed = safeParseJsonObject(evt.data);
         if (!parsed) {
@@ -190,7 +228,7 @@ export async function streamAssistantMessage(
           continue;
         }
 
-        if (evt.event === "token") {
+        if (emitTokens && evt.event === "token") {
           const delta = typeof parsed.delta === "string" ? parsed.delta : "";
           if (!delta) continue;
           rawJsonBuffer += delta;
@@ -208,26 +246,25 @@ export async function streamAssistantMessage(
               : "SSE error event received";
         }
       }
+    };
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      const chunk = decoder.decode(value, { stream: true });
+      const { events, rest } = parseSseBuffer(sseBuffer, chunk);
+      sseBuffer = rest;
+      handleEvents(events, true);
     }
 
     // Flush any remaining trailing SSE frame
     if (sseBuffer.trim()) {
       const { events } = parseSseBuffer(sseBuffer, "\n\n");
-      for (const evt of events) {
-        const parsed = safeParseJsonObject(evt.data);
-        if (!parsed) continue;
-        if (evt.event === "final") {
-          finalPayload = normalizeAssistantPayload(parsed);
-        } else if (evt.event === "error") {
-          streamErrorMessage =
-            typeof parsed.message === "string"
-              ? parsed.message
-              : "SSE error event received";
-        }
-      }
+      handleEvents(events, false);
     }
 
-    if (finalPayload && finalPayload.reply.trim().length > 0) {
+    if (finalPayload && (finalPayload as AssistantResponsePayload).reply.trim().length > 0) {
       return finalPayload;
     }
 
@@ -242,18 +279,37 @@ export async function streamAssistantMessage(
       throw createAbortError();
     }
 
-    // Log only non-sensitive failure category in dev
+    // Never retry non-retryable HTTP errors (e.g. 400, 429) on the fallback endpoint
+    if (err instanceof AssistantHttpError && NON_RETRYABLE_STATUS_CODES.has(err.status)) {
+      throw err;
+    }
+
+    // Do not chain a second full 15s timeout on top of an SSE timeout
     if (wasTimedOut()) {
-      // Timeout falls back to JSON endpoint unless caller aborted
-    } else if (err instanceof Error && err.name === "AbortError" && !wasTimedOut()) {
+      throw new Error("Assistant request timed out. Please try again.");
+    }
+
+    if (err instanceof Error && err.name === "AbortError") {
       throw createAbortError();
     }
 
-    // Preserve existing JSON endpoint as fallback if SSE fails
+    // Preserve existing JSON endpoint as fallback only for transient SSE transport failures
     return await fallbackFn(message, history, currentRoute, {
       signal: options.signal,
     });
   } finally {
+    if (reader) {
+      try {
+        await reader.cancel();
+      } catch {
+        // ignore
+      }
+      try {
+        reader.releaseLock();
+      } catch {
+        // ignore
+      }
+    }
     cleanup();
   }
 }

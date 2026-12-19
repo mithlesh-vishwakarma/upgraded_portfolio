@@ -134,16 +134,26 @@ test("Expression intensity scaling and resetExpression work cleanly", () => {
   assert.ok(vrm.values.get("oh") < 0.01);
 });
 
-test("Eye gaze updates lookAt applier and look expressions", () => {
+test("Eye gaze updates look expressions without double-driving missing eye bones", () => {
   const vrm = createMockVrm();
   const ctrl = new ExpressionController();
   ctrl.attach(vrm);
 
   ctrl.setGaze(1, 0.5);
   advance(ctrl, 0.8, true);
-  assert.ok(vrm.lookAt.applier.lastYaw > 10);
+  // Tufrilla has no leftEye/rightEye humanBones, so lookAt applier should not double-drive
+  assert.equal(vrm.lookAt.applier.lastYaw, 0);
   assert.ok(vrm.values.get("lookRight") > 0.6);
   assert.ok(vrm.values.get("lookUp") > 0.3);
+
+  // When a model DOES have eye bones, lookAt applier should be driven
+  const boneVrm = createMockVrm();
+  boneVrm.humanoid = { humanBones: { leftEye: {}, rightEye: {} } };
+  const ctrl2 = new ExpressionController();
+  ctrl2.attach(boneVrm);
+  ctrl2.setGaze(1, 0.5);
+  advance(ctrl2, 0.8, true);
+  assert.ok(boneVrm.lookAt.applier.lastYaw > 10);
 });
 
 test("Automatic blinking triggers over time when reducedMotion is false", () => {

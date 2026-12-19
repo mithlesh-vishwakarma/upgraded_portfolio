@@ -71,6 +71,19 @@ export const CharacterChat: React.FC = () => {
     };
   }, [isChatOpen, cancelPendingRequest]);
 
+  // Escape-to-close support
+  useEffect(() => {
+    if (!isChatOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        cancelPendingRequest();
+        setIsChatOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isChatOpen, cancelPendingRequest, setIsChatOpen]);
+
   if (!isChatOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -83,6 +96,9 @@ export const CharacterChat: React.FC = () => {
 
   return (
     <div
+      role="dialog"
+      aria-modal="false"
+      aria-label="Tufrilla AI companion chat"
       className={`pointer-events-auto flex flex-col bg-gray-900/95 backdrop-blur-xl border border-yellow-500/30 rounded-2xl shadow-2xl overflow-hidden transition-all duration-300 ${
         isExpanded
           ? "w-[calc(100vw-2rem)] sm:w-[420px] h-[540px] max-h-[calc(100vh-6.5rem)]"
@@ -216,6 +232,7 @@ export const CharacterChat: React.FC = () => {
               max={2.0}
               step={0.05}
               value={voicePitch}
+              aria-label="Voice pitch"
               onChange={(e) => setVoicePitch(parseFloat(e.target.value))}
               className="flex-1 accent-yellow-400 cursor-pointer"
             />
@@ -223,6 +240,7 @@ export const CharacterChat: React.FC = () => {
           {availableVoices.length > 0 && (
             <select
               value={selectedVoiceName || ""}
+              aria-label="Preferred speech synthesis voice"
               onChange={(e) => setSelectedVoiceName(e.target.value || null)}
               className="w-full bg-gray-900 border border-white/15 rounded-lg px-2 py-1 text-[11px] text-gray-200 focus:outline-none focus:border-yellow-400/60"
             >
@@ -240,7 +258,12 @@ export const CharacterChat: React.FC = () => {
       )}
 
       {/* Messages */}
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs sm:text-sm">
+      <div
+        role="log"
+        aria-live="polite"
+        aria-relevant="additions text"
+        className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs sm:text-sm"
+      >
         {messages.map((msg) => (
           <div
             key={msg.id}
@@ -320,8 +343,9 @@ export const CharacterChat: React.FC = () => {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder="Ask Tufrilla anything..."
+          aria-label="Message Tufrilla"
           maxLength={600}
-          className="flex-1 min-w-0 bg-white/5 border border-white/10 rounded-full px-3.5 py-2 text-xs sm:text-sm text-white placeholder-gray-400 focus:outline-none focus:border-yellow-400/60"
+          className="flex-1 min-w-0 bg-white/5 border border-white/10 rounded-full px-3.5 py-2 text-xs sm:text-sm text-white placeholder-gray-400 focus:outline-none focus:border-yellow-400/60 focus:ring-1 focus:ring-yellow-400/60"
         />
         <button
           type="submit"
