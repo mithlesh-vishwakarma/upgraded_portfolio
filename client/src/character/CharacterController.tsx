@@ -291,6 +291,14 @@ export const CharacterController: React.FC = () => {
         setIsTransitioning(false);
         setIsEntering(false);
         lastActivityRef.current = performance.now();
+
+        // Greet with a happy smile and right-hand wave on arrival (no text bubble)
+        expressionController.setEmotion("happy");
+        animator.setState("waving", {
+          force: true,
+          durationSeconds: 2.5,
+          returnTo: "idle",
+        });
       }, durMs + 50);
     }, 1450);
 

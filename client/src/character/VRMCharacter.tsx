@@ -127,7 +127,7 @@ export const VRMCharacter: React.FC<VRMCharacterProps> = ({
 
         const availableExpressions = expressionController.attach(vrm);
         const availableHumanBones = animator.attach(vrm);
-        animator.setState("waving", { force: true, durationSeconds: 2.0, returnTo: "idle" });
+        animator.setState("waving", { force: true, durationSeconds: 2.5, returnTo: "idle" });
         expressionController.setEmotion("happy");
 
         onLoadedRef.current({

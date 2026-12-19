@@ -241,14 +241,30 @@ export class CharacterAnimator {
 
     switch (state) {
       case "waving": {
-        const wave = Math.sin(t * 7.5) * 0.35;
+        // Layered phase-lagged left-right wave kept cleanly outside her face silhouette
+        const freq = t * 6.2;
+        const armSway = Math.sin(freq) * 0.04;
+        const elbowWave = Math.sin(freq - 0.45) * 0.28;
+        const wristWave = Math.sin(freq - 0.9) * 0.25;
+        const bodySway = Math.sin(freq) * 0.02;
         return {
           ...base,
-          head: [trackHead[0] - 0.03, trackHead[1] + 0.05, trackHead[2] - 0.06],
-          rightUpperArm: [-0.25, 0.15, -0.45 + wave * 0.15],
-          rightLowerArm: [0.1, 0, -1.35 + wave],
-          rightHand: [0, 0, wave * 0.25],
-          leftUpperArm: [0.06, 0.05, 1.22],
+          spine: [base.spine[0] + 0.02, base.spine[1] + 0.03, base.spine[2] - 0.02 + bodySway],
+          chest: [base.chest[0] + 0.02, base.chest[1] + 0.04, base.chest[2] - 0.02 + bodySway * 0.8],
+          head: [
+            trackHead[0] - 0.02 + Math.sin(freq * 0.5) * 0.015,
+            trackHead[1] + 0.06,
+            trackHead[2] - 0.06 + bodySway * 0.5,
+          ],
+          rightShoulder: [0, 0.1, 0.12],
+          // Keep upper arm slightly out to the right (+Z ~0.08, moderate +Y ~0.42) so the hand never clips into her face
+          rightUpperArm: [0.1, 0.42, 0.08 + armSway],
+          // Forearm bent up & angled slightly outward (z=0.88) waving cleanly left <-> right beside her head
+          rightLowerArm: [0.18, 0.15, 0.88 + elbowWave],
+          rightHand: [0.05, 0.12 + wristWave * 0.4, wristWave],
+          leftShoulder: [0, 0, -0.03],
+          leftUpperArm: [0.08 + bodySway * 0.5, 0.06, 1.2 + bodySway * 0.4],
+          leftLowerArm: [0.16, 0.04, 0.22],
         };
       }
 
