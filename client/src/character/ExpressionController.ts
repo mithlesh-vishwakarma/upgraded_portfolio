@@ -86,22 +86,21 @@ export class ExpressionController {
     return this.activeEmotion;
   }
 
-  public setEmotion(emotion: CompanionEmotion): void {
+  public setEmotion(emotion: CompanionEmotion, intensity = 1): void {
     this.activeEmotion = emotion;
     this.manualOverrides.clear();
+    const scale = THREE.MathUtils.clamp(intensity, 0, 1);
 
-    // Reset all non-mouth targets to 0 to prevent conflicting expressions
+    // Reset all targets to 0 to prevent conflicting expressions (mouthWeights are tracked separately)
     for (const key of this.availableExpressions) {
-      if (!VISEME_EXPRESSIONS.includes(key as VowelViseme)) {
-        this.targetWeights.set(key, 0);
-      }
+      this.targetWeights.set(key, 0);
     }
 
     const recipe = EMOTION_EXPRESSION_WEIGHTS[emotion] || {};
     for (const [rawKey, weight] of Object.entries(recipe)) {
       const resolved = this.resolveExpressionName(rawKey);
       if (resolved) {
-        this.targetWeights.set(resolved, THREE.MathUtils.clamp(weight, 0, 1));
+        this.targetWeights.set(resolved, THREE.MathUtils.clamp(weight * scale, 0, 1));
       }
     }
   }
@@ -118,9 +117,7 @@ export class ExpressionController {
     this.activeEmotion = "neutral";
     this.manualOverrides.clear();
     for (const key of this.availableExpressions) {
-      if (!VISEME_EXPRESSIONS.includes(key as VowelViseme)) {
-        this.targetWeights.set(key, 0);
-      }
+      this.targetWeights.set(key, 0);
     }
   }
 
@@ -226,7 +223,10 @@ export class ExpressionController {
     const blinkKey = this.resolveExpressionName("blink");
     for (const name of this.availableExpressions) {
       if (VISEME_EXPRESSIONS.includes(name as VowelViseme)) {
-        const target = this.mouthWeights[name as VowelViseme] ?? 0;
+        // Blend emotion mouth shape (e.g., "surprised" -> "oh") with lip-sync viseme weight
+        const mouthTarget = this.mouthWeights[name as VowelViseme] ?? 0;
+        const emotionTarget = this.targetWeights.get(name) ?? 0;
+        const target = Math.max(mouthTarget, emotionTarget);
         const prev = this.currentWeights.get(name) ?? 0;
         const next = THREE.MathUtils.lerp(prev, target, 1 - Math.exp(-22 * clampedDelta));
         this.currentWeights.set(name, next);

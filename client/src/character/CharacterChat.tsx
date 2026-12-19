@@ -35,6 +35,7 @@ export const CharacterChat: React.FC = () => {
     voiceError,
     messages,
     sendMessage,
+    cancelPendingRequest,
     clearMessages,
     contextualEnabled,
     setContextualEnabled,
@@ -60,11 +61,21 @@ export const CharacterChat: React.FC = () => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isThinking, interimTranscript]);
 
+  // Cancel any pending stream when the chat closes or unmounts
+  useEffect(() => {
+    if (!isChatOpen) {
+      cancelPendingRequest();
+    }
+    return () => {
+      cancelPendingRequest();
+    };
+  }, [isChatOpen, cancelPendingRequest]);
+
   if (!isChatOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() || isThinking) return;
+    if (!input.trim()) return;
     const text = input;
     setInput("");
     void sendMessage(text);
@@ -155,6 +166,7 @@ export const CharacterChat: React.FC = () => {
           <button
             type="button"
             onClick={() => {
+              cancelPendingRequest();
               setIsChatOpen(false);
               setIsMinimized(!isMinimized);
             }}
@@ -241,7 +253,15 @@ export const CharacterChat: React.FC = () => {
                   : "bg-white/10 text-gray-100 border border-white/10 rounded-bl-sm"
               }`}
             >
-              <p>{msg.text}</p>
+              <p>
+                {msg.text}
+                {msg.isStreaming && (
+                  <span
+                    className="inline-block w-1.5 h-3.5 ml-1 bg-yellow-400 align-middle animate-pulse rounded-sm"
+                    aria-hidden="true"
+                  />
+                )}
+              </p>
             </div>
           </div>
         ))}
@@ -305,7 +325,7 @@ export const CharacterChat: React.FC = () => {
         />
         <button
           type="submit"
-          disabled={!input.trim() || isThinking}
+          disabled={!input.trim()}
           className="p-2 rounded-full bg-yellow-400 text-slate-900 hover:bg-yellow-300 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shrink-0"
           aria-label="Send message"
         >
@@ -318,7 +338,10 @@ export const CharacterChat: React.FC = () => {
         <span>Powered by OrdinaryCoder AI</span>
         <button
           type="button"
-          onClick={() => setIsEnabled(false)}
+          onClick={() => {
+            cancelPendingRequest();
+            setIsEnabled(false);
+          }}
           className="hover:text-red-400 transition-colors"
         >
           Hide Companion
