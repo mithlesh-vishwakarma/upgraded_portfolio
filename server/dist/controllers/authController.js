@@ -7,21 +7,24 @@ exports.resetPassword = exports.login = void 0;
 const bcrypt_1 = __importDefault(require("bcrypt"));
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const supabase_1 = require("../services/supabase");
-const JWT_SECRET = process.env.JWT_SECRET || "fallback_secret_key";
-const ADMIN_RESET_KEY = process.env.ADMIN_RESET_KEY || "fallback_admin_reset_key";
+const security_1 = require("../config/security");
 const login = async (req, res) => {
-    const { email, password } = req.body;
+    const { email, password } = req.body ?? {};
     try {
-        if (!email || !password) {
+        if (typeof email !== "string" ||
+            typeof password !== "string" ||
+            !email.trim() ||
+            !password) {
             return res
                 .status(400)
                 .json({ message: "Please provide email and password" });
         }
+        const normalizedEmail = email.trim().toLowerCase();
         // Fetch admin from Supabase
         const { data: admin, error } = await supabase_1.supabase
             .from("admins")
-            .select("*")
-            .eq("email", email)
+            .select("id, email, password")
+            .eq("email", normalizedEmail)
             .single();
         if (error || !admin) {
             return res.status(401).json({ message: "Invalid email or password" });
@@ -31,11 +34,12 @@ const login = async (req, res) => {
         if (!isMatched) {
             return res.status(401).json({ message: "Invalid email or password" });
         }
-        // Generate JWT token
-        const token = jsonwebtoken_1.default.sign({ id: admin.id, email: admin.email }, JWT_SECRET, {
+        // Generate JWT token with explicit algorithm and expiry
+        const token = jsonwebtoken_1.default.sign({ id: admin.id, email: admin.email }, (0, security_1.getJwtSecret)(), {
+            algorithm: "HS256",
             expiresIn: "1h",
         });
-        res.json({
+        return res.json({
             message: "Login successful",
             token,
             admin: {
@@ -44,26 +48,43 @@ const login = async (req, res) => {
             },
         });
     }
-    catch (error) {
-        res.status(500).json({ message: "Server error", error: error.message });
+    catch {
+        return res.status(500).json({ message: "Unable to process login request" });
     }
 };
 exports.login = login;
 const resetPassword = async (req, res) => {
-    const { email, newPassword, resetKey } = req.body;
+    const { email, newPassword, resetKey } = req.body ?? {};
     try {
-        if (!email || !newPassword || !resetKey) {
+        const configuredResetKey = (0, security_1.getAdminResetKey)();
+        if (!configuredResetKey) {
+            return res
+                .status(503)
+                .json({ message: "Password reset is not configured on this server." });
+        }
+        if (typeof email !== "string" ||
+            typeof newPassword !== "string" ||
+            typeof resetKey !== "string" ||
+            !email.trim() ||
+            !newPassword ||
+            !resetKey) {
             return res
                 .status(400)
                 .json({ message: "Please provide email, reset key, and new password" });
         }
-        if (resetKey !== ADMIN_RESET_KEY) {
+        if (newPassword.length < 10) {
+            return res
+                .status(400)
+                .json({ message: "New password must be at least 10 characters long." });
+        }
+        if (!(0, security_1.timingSafeEqualString)(resetKey, configuredResetKey)) {
             return res.status(401).json({ message: "Invalid reset key" });
         }
+        const normalizedEmail = email.trim().toLowerCase();
         const { data: admin, error } = await supabase_1.supabase
             .from("admins")
             .select("id, email")
-            .eq("email", email)
+            .eq("email", normalizedEmail)
             .single();
         if (error || !admin) {
             return res.status(404).json({ message: "Admin account not found" });
@@ -72,19 +93,14 @@ const resetPassword = async (req, res) => {
         const { error: updateError } = await supabase_1.supabase
             .from("admins")
             .update({ password: hashedPassword })
-            .eq("email", email);
+            .eq("email", normalizedEmail);
         if (updateError) {
-            return res
-                .status(500)
-                .json({
-                message: "Failed to update password",
-                error: updateError.message,
-            });
+            return res.status(500).json({ message: "Failed to update password" });
         }
-        res.json({ message: "Password updated successfully" });
+        return res.json({ message: "Password updated successfully" });
     }
-    catch (error) {
-        res.status(500).json({ message: "Server error", error: error.message });
+    catch {
+        return res.status(500).json({ message: "Unable to process password reset" });
     }
 };
 exports.resetPassword = resetPassword;

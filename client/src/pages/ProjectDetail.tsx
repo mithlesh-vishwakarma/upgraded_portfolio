@@ -119,7 +119,7 @@ const ProjectDetail: React.FC = () => {
       />
 
       {/* Navigation Header */}
-      <div className="max-w-7xl mx-auto px-6 pt-24 md:pt-32 relative z-10">
+      <div className="max-w-6xl mx-auto px-6 pt-24 md:pt-32 relative z-10">
         <div className="flex items-center justify-between mb-8">
           <button
             onClick={() => navigate(-1)}

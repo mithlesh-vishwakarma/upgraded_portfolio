@@ -1,6 +1,6 @@
 import React from "react";
 import { motion } from "framer-motion";
-import { AlertTriangle, Trash2, Info, HelpCircle } from "lucide-react";
+import { AlertTriangle, Trash2, Info } from "lucide-react";
 
 export interface ConfirmOptions {
   title?: string;

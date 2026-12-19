@@ -6,12 +6,14 @@ import ProfilePic1 from "../assets/profile-img-cutout.png";
 import Magnet from './Magnet';
 import api from "../api/api";
 import { useToast } from "../context/ToastContext";
+import { useCharacter } from "../character/CharacterProvider";
 
 const MotionLink = motion.create(Link);
 const MotionButton = motion.button;
 
 const Hero = () => {
   const { showToast } = useToast();
+  const { summonTufrilla } = useCharacter();
   const [resumeUrl, setResumeUrl] = useState<string | null>(null);
 
   useEffect(() => {
@@ -34,10 +36,11 @@ const Hero = () => {
 
   return (
     <div className="relative flex items-center justify-center p-4 md:p-8 pt-32 pb-16 md:pt-40 md:pb-18">
-      <div className="container mx-auto px-4 md:px-8 py-8 flex items-center justify-center max-w-6xl relative z-10">
+      <div className="w-full max-w-6xl mx-auto px-6 py-8 flex items-center justify-center relative z-10">
         <div className="flex flex-col md:flex-row items-center justify-center w-full gap-8 md:gap-12">
           {/* Image Section */}
           <motion.div
+            id="hero-profile-anchor"
             className="relative order-1 md:order-1 flex-shrink-0"
             initial={{ x: -100, opacity: 0 }}
             animate={{ x: 0, opacity: 1 }}
@@ -129,6 +132,21 @@ const Hero = () => {
             </motion.p>
 
             <ChangingText />
+
+            {/* Subtle Companion Hint */}
+            <div className="mt-4 flex justify-center md:justify-start">
+              <motion.button
+                type="button"
+                onClick={() => summonTufrilla()}
+                animate={{ opacity: [0.65, 1, 0.65] }}
+                transition={{ duration: 2.8, repeat: Infinity, ease: "easeInOut" }}
+                className="inline-flex items-center gap-2 text-xs text-yellow-300/90 hover:text-yellow-300 transition-colors cursor-pointer"
+                title="Click to say hi to Tufrilla"
+              >
+                <span className="w-2 h-2 rounded-full bg-yellow-400 animate-pulse" />
+                <span>Tufrilla is here for you — click her to say hi!</span>
+              </motion.button>
+            </div>
 
             {/* Clean Corporate CTAs */}
             <div className="flex flex-wrap justify-center md:justify-start items-center gap-4 mt-8">

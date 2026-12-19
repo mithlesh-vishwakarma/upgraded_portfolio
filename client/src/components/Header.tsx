@@ -8,6 +8,8 @@ interface MenuItem {
   label: string;
   href: string;
   target?: string;
+  hidden?: boolean;
+  side?: 'left' | 'right';
   children?: { label: string; href: string }[];
 }
 
@@ -26,14 +28,17 @@ const Header: React.FC = () => {
   ];
 
   const menuItems: MenuItem[] = [
-    { label: 'Home', href: '/' },
-    { label: 'Services', href: '/web-development', children: serviceItems },
-    { label: 'About', href: '/about' },
-    { label: 'Projects', href: '/projects' },
-    { label: 'Articles', href: '/articles' },
-    { label: 'Contact', href: '/contact' },
-    { label: 'Notes', href: 'https://learn.ordinarycoder.com/', target: '_blank' },
+    { label: 'Services', href: '/web-development', hidden: true, children: serviceItems },
+    { label: 'About', href: '/about', side: 'left' },
+    { label: 'Projects', href: '/projects', side: 'left' },
+    { label: 'Articles', href: '/articles', hidden: true },
+    { label: 'Contact', href: '/contact', side: 'right' },
+    { label: 'Notes', href: 'https://learn.ordinarycoder.com/', target: '_blank', side: 'right' },
   ];
+
+  const visibleMenuItems = menuItems.filter((item) => !item.hidden);
+  const leftMenuItems = visibleMenuItems.filter((item) => item.side === 'left');
+  const rightMenuItems = visibleMenuItems.filter((item) => item.side === 'right');
 
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
@@ -52,15 +57,81 @@ const Header: React.FC = () => {
     return () => window.removeEventListener('resize', checkMobile);
   }, []);
 
+  const renderDesktopItem = (item: MenuItem, index: number) => {
+    if (item.children) {
+      return (
+        <div
+          key={index}
+          className="relative"
+          onMouseEnter={() => setIsServicesOpen(true)}
+          onMouseLeave={() => setIsServicesOpen(false)}
+        >
+          <button
+            className="px-4 py-2 rounded-full text-white hover:bg-yellow-500 hover:text-gray-900 transition-colors duration-300 flex items-center gap-1 font-medium text-sm"
+            onClick={() => setIsServicesOpen(!isServicesOpen)}
+          >
+            {item.label} <ChevronDown className="w-4 h-4" />
+          </button>
+          <AnimatePresence>
+            {isServicesOpen && (
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 10 }}
+                transition={{ duration: 0.2 }}
+                className="absolute left-0 top-full mt-1 w-64 bg-gray-900 border border-white/10 rounded-2xl shadow-2xl overflow-hidden py-2 z-50"
+              >
+                {item.children.map((sub, sIdx) => (
+                  <Link
+                    key={sIdx}
+                    to={sub.href}
+                    className="block px-4 py-2.5 text-xs font-medium text-gray-200 hover:bg-yellow-500 hover:text-gray-900 transition-colors"
+                    onClick={() => setIsServicesOpen(false)}
+                  >
+                    {sub.label}
+                  </Link>
+                ))}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      );
+    }
+
+    return (
+      <Link
+        key={index}
+        to={item.href}
+        target={item.target}
+        rel={item.target === '_blank' ? 'noopener noreferrer' : undefined}
+        className="px-4 py-2 rounded-full text-white hover:bg-yellow-500 hover:text-gray-900 transition-colors duration-300 font-medium text-sm"
+      >
+        {item.label}
+      </Link>
+    );
+  };
+
   return (
     <header className="fixed w-full top-0 left-0 z-50 bg-gray-900 shadow-[0_4px_15px_#6b5815]">
-      <div className="container mx-auto px-4 lg:px-16 py-4 flex flex-row items-center justify-between">
-        {/* Logo Section */}
+      <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center lg:gap-8">
+        {/* Left Desktop Navigation Menu (About & Projects) */}
+        {!isMobile && (
+          <motion.nav
+            className="hidden lg:flex w-full items-center justify-start gap-6"
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.8, delay: 0.3 }}
+          >
+            {leftMenuItems.map(renderDesktopItem)}
+          </motion.nav>
+        )}
+
+        {/* Center Logo Section */}
         <motion.div
-          initial={{ opacity: 0, x: -20 }}
-          animate={{ opacity: 1, x: 0 }}
+          initial={{ opacity: 0, y: -10 }}
+          animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5 }}
-          className="flex-shrink-0 lg:ml-8"
+          className="flex-shrink-0 lg:justify-self-center"
         >
           <MotionLink
             to="/"
@@ -94,66 +165,15 @@ const Header: React.FC = () => {
           </motion.button>
         )}
 
-        {/* Desktop Navigation Menu */}
+        {/* Right Desktop Navigation Menu (Contact & Notes) */}
         {!isMobile && (
           <motion.nav
-            className="hidden lg:flex items-center space-x-4 ml-auto"
+            className="hidden lg:flex w-full items-center justify-end gap-6"
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.8, delay: 0.3 }}
           >
-            {menuItems.map((item, index) => {
-              if (item.children) {
-                return (
-                  <div
-                    key={index}
-                    className="relative"
-                    onMouseEnter={() => setIsServicesOpen(true)}
-                    onMouseLeave={() => setIsServicesOpen(false)}
-                  >
-                    <button
-                      className="px-4 py-2 rounded-full text-white hover:bg-yellow-500 hover:text-gray-900 transition-colors duration-300 flex items-center gap-1 font-medium text-sm"
-                      onClick={() => setIsServicesOpen(!isServicesOpen)}
-                    >
-                      {item.label} <ChevronDown className="w-4 h-4" />
-                    </button>
-                    <AnimatePresence>
-                      {isServicesOpen && (
-                        <motion.div
-                          initial={{ opacity: 0, y: 10 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: 10 }}
-                          transition={{ duration: 0.2 }}
-                          className="absolute left-0 top-full mt-1 w-64 bg-gray-900 border border-white/10 rounded-2xl shadow-2xl overflow-hidden py-2 z-50"
-                        >
-                          {item.children.map((sub, sIdx) => (
-                            <Link
-                              key={sIdx}
-                              to={sub.href}
-                              className="block px-4 py-2.5 text-xs font-medium text-gray-200 hover:bg-yellow-500 hover:text-gray-900 transition-colors"
-                              onClick={() => setIsServicesOpen(false)}
-                            >
-                              {sub.label}
-                            </Link>
-                          ))}
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </div>
-                );
-              }
-              return (
-                <Link
-                  key={index}
-                  to={item.href}
-                  target={item.target}
-                  rel={item.target === '_blank' ? 'noopener noreferrer' : undefined}
-                  className="px-4 py-2 rounded-full text-white hover:bg-yellow-500 hover:text-gray-900 transition-colors duration-300 font-medium text-sm"
-                >
-                  {item.label}
-                </Link>
-              );
-            })}
+            {rightMenuItems.map(renderDesktopItem)}
           </motion.nav>
         )}
 
@@ -167,8 +187,8 @@ const Header: React.FC = () => {
               exit={{ opacity: 0, y: -10 }}
               transition={{ duration: 0.2 }}
             >
-              <nav className="container mx-auto py-4 px-4 space-y-1">
-                {menuItems.map((item, index) => {
+              <nav className="max-w-6xl mx-auto py-4 px-6 space-y-1">
+                {visibleMenuItems.map((item, index) => {
                   if (item.children) {
                     return (
                       <motion.div

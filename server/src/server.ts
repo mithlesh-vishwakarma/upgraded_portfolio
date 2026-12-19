@@ -1,11 +1,38 @@
 import dotenv from "dotenv";
-dotenv.config(); // MUST be first because it should be in before any other imports, so that process.env is populated
+import { validateSecurityEnv } from "./config/security";
 
-import app from "./app";
+dotenv.config();
 
-const PORT = process.env.PORT || 5000;
+async function startServer(): Promise<void> {
+  // Validate security configuration BEFORE dynamically importing app modules
+  // so missing/weak secrets fail fast without initializing routes, DB, or listeners.
+  validateSecurityEnv();
 
-app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
-  console.log("SUPABASE_URL:", process.env.SUPABASE_URL);
+  const appModule = await import("./app.js");
+  // Handle NodeNext CJS/ESM default-export interop cleanly at runtime
+  const app = ((appModule.default as unknown as { default?: typeof appModule.default }).default ??
+    appModule.default) as unknown as import("express").Express;
+  const PORT = process.env.PORT || 5000;
+
+  const server = app.listen(PORT, () => {
+    console.log(`Server running on port ${PORT}`);
+  });
+
+  const shutdown = (signal: string) => {
+    console.log(`[server] Received ${signal}, shutting down gracefully...`);
+    server.close(() => {
+      process.exit(0);
+    });
+    // Force exit if connections hang open
+    setTimeout(() => process.exit(1), 10000).unref();
+  };
+
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
+}
+
+startServer().catch((err: unknown) => {
+  const message = err instanceof Error ? err.message : "Startup configuration error.";
+  console.error(`[startup] ${message}`);
+  process.exit(1);
 });

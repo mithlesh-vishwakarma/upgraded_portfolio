@@ -38,6 +38,7 @@ const ExperienceManager = lazy(() => import("./admin/pages/ExperienceManager"));
 const EducationManager = lazy(() => import("./admin/pages/EducationManager"));
 const SkillManager = lazy(() => import("./admin/pages/SkillManager"));
 const ResumeManager = lazy(() => import("./admin/pages/ResumeManager"));
+const TufrillaManager = lazy(() => import("./admin/pages/TufrillaManager"));
 
 // Accounting Module (admin only — self-contained under admin/accounts)
 const AccountsOverview = lazy(() => import("./admin/accounts/pages/AccountsOverview"));
@@ -59,6 +60,8 @@ import { ToastProvider } from "./context/ToastContext";
 import Toast from "./components/Toast";
 import { ConfirmProvider } from "./context/ConfirmContext";
 import { AdminThemeProvider } from "./admin/context/AdminThemeContext";
+import { CharacterProvider } from "./character/CharacterProvider";
+import { CharacterController } from "./character/CharacterController";
 
 const AdminWrapper = ({ children }: { children: React.ReactNode }) => (
   <AdminThemeProvider>
@@ -72,15 +75,17 @@ const AppContent = () => {
   const isAdminPath = location.pathname.startsWith("/admin");
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col relative overflow-x-hidden">
       {!isAdminPath && <Header />}
       {!isAdminPath && (
         <SplashCursor
           rainbow
-          size={1}
-          force={1}
-          swirl={3}
-          trail={1}
+          intensity={0.35}
+          size={0.55}
+          force={0.55}
+          swirl={2}
+          trail={0.6}
+          glow={0}
           clickSplash
         />
       )}
@@ -122,6 +127,7 @@ const AppContent = () => {
               <Route path="education" element={<EducationManager />} />
               <Route path="skills" element={<SkillManager />} />
               <Route path="resume" element={<ResumeManager />} />
+              <Route path="tufrilla" element={<TufrillaManager />} />
 
               {/* Accounting Module — admin only */}
               <Route path="accounts" element={<AccountsOverview />} />
@@ -140,6 +146,7 @@ const AppContent = () => {
         </Suspense>
       </main>
       {!isAdminPath && <Footer />}
+      {!isAdminPath && <CharacterController />}
       <Toast />
     </div>
   );
@@ -150,7 +157,9 @@ function App() {
     <BrowserRouter>
       <ToastProvider>
         <ConfirmProvider>
-          <AppContent />
+          <CharacterProvider>
+            <AppContent />
+          </CharacterProvider>
         </ConfirmProvider>
       </ToastProvider>
     </BrowserRouter>

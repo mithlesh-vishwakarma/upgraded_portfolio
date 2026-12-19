@@ -30,41 +30,13 @@ const Footer = () => {
               Services
             </h4>
             <ul className="space-y-2 text-xs text-gray-300">
-              <li>
-                <Link to="/web-development" className="hover:text-yellow-400 transition-colors">
-                  Custom Web Development
-                </Link>
-              </li>
-              <li>
-                <Link to="/saas-development" className="hover:text-yellow-400 transition-colors">
-                  SaaS Product Development
-                </Link>
-              </li>
-              <li>
-                <Link to="/ai-agent-development" className="hover:text-yellow-400 transition-colors">
-                  AI Agent Development
-                </Link>
-              </li>
-              <li>
-                <Link to="/shopify-development" className="hover:text-yellow-400 transition-colors">
-                  Shopify Development
-                </Link>
-              </li>
-              <li>
-                <Link to="/ecommerce-development" className="hover:text-yellow-400 transition-colors">
-                  E-Commerce Development
-                </Link>
-              </li>
-              <li>
-                <Link to="/web-app-development" className="hover:text-yellow-400 transition-colors">
-                  Custom Web Applications
-                </Link>
-              </li>
-              <li>
-                <Link to="/android-app-development" className="hover:text-yellow-400 transition-colors">
-                  Android App Development
-                </Link>
-              </li>
+              <li>Custom Web Development</li>
+              <li>SaaS Product Development</li>
+              <li>AI Agent Development</li>
+              <li>Shopify Development</li>
+              <li>E-Commerce Development</li>
+              <li>Custom Web Applications</li>
+              <li>Android App Development</li>
             </ul>
           </div>
 
@@ -87,11 +59,6 @@ const Footer = () => {
               <li>
                 <Link to="/projects" className="hover:text-yellow-400 transition-colors">
                   Project Gallery
-                </Link>
-              </li>
-              <li>
-                <Link to="/articles" className="hover:text-yellow-400 transition-colors">
-                  Articles &amp; Resources
                 </Link>
               </li>
               <li>
@@ -159,6 +126,20 @@ const Footer = () => {
         <div className="pt-6 border-t border-white/5 text-center flex flex-col md:flex-row items-center justify-between text-xs text-gray-400">
           <p>&copy; {new Date().getFullYear()} Mithlesh Vishwakarma (OrdinaryCoder). All rights reserved.</p>
           <p className="mt-2 md:mt-0">Surat, Gujarat, India • Canonical: https://ordinarycoder.com/</p>
+        </div>
+
+        {/* 3D Character Attribution */}
+        <div className="pt-3 text-center text-[11px] text-gray-500">
+          <span>3D Character: </span>
+          <a
+            href="https://www.poligonbrain.art/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-gray-400 hover:text-yellow-400 underline underline-offset-2 transition-colors"
+          >
+            Tufrilla by PoligonBrain
+          </a>
+          <span>.</span>
         </div>
       </div>
     </footer>
