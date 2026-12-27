@@ -160,8 +160,7 @@ export const CharacterCanvas: React.FC<CharacterCanvasProps> = ({
         }
       }}
       onDoubleClick={onDoubleClick}
-      className="w-full h-full cursor-grab active:cursor-grabbing select-none rounded-2xl focus:outline-none focus:ring-2 focus:ring-yellow-400/70"
-      title="Drag to rotate 360°, scroll to zoom, click to chat"
+      className="w-full h-full cursor-grab active:cursor-grabbing select-none overflow-visible focus:outline-none"
     >
       <Canvas
         dpr={[1, 1.75]}
@@ -171,7 +170,7 @@ export const CharacterCanvas: React.FC<CharacterCanvasProps> = ({
           antialias: true,
           powerPreference: "high-performance",
         }}
-        style={{ background: "transparent" }}
+        style={{ background: "transparent", overflow: "visible" }}
       >
         <ambientLight intensity={1.0} />
         <directionalLight position={[1.5, 2.5, -2.5]} intensity={1.35} />

@@ -149,9 +149,6 @@ const TufrillaManager: React.FC = () => {
                 />
               </Suspense>
             </div>
-            <p className="text-[11px] text-gray-400 mt-2">
-              Drag to rotate 360° • Scroll to zoom
-            </p>
           </div>
 
           {/* Emotions & Animations */}

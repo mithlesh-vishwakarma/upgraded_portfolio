@@ -617,7 +617,7 @@ export const CharacterController: React.FC = () => {
 
       <div
         ref={wrapperRef}
-        className={`absolute z-40 pointer-events-none flex flex-col items-center ${
+        className={`absolute z-40 pointer-events-none flex flex-col items-center overflow-visible ${
           isTransitioning ? "transition-all ease-linear" : ""
         }`}
         style={{
@@ -627,7 +627,7 @@ export const CharacterController: React.FC = () => {
         }}
       >
         {/* Full-Body 3D Character Viewport */}
-        <div className="pointer-events-auto relative w-44 h-64 sm:w-52 sm:h-80 md:w-60 md:h-96">
+        <div className="pointer-events-auto relative overflow-visible w-44 h-64 sm:w-52 sm:h-80 md:w-60 md:h-96">
           {/* Sleepy Zzz Pill near her head while sitting */}
           {isSleeping && !isBubbleOpen && (
             <div className="absolute top-[38%] left-[58%] z-20 px-2 py-0.5 rounded-full bg-gray-950/85 border border-yellow-400/30 text-[10px] font-semibold text-yellow-300 animate-pulse pointer-events-none">

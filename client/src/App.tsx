@@ -75,7 +75,8 @@ const AppContent = () => {
   const isAdminPath = location.pathname.startsWith("/admin");
 
   return (
-    <div className="min-h-screen flex flex-col relative overflow-x-hidden">
+    <>
+      <div className="min-h-screen flex flex-col relative overflow-x-hidden">
       {!isAdminPath && <Header />}
       {!isAdminPath && (
         <SplashCursor
@@ -146,9 +147,10 @@ const AppContent = () => {
         </Suspense>
       </main>
       {!isAdminPath && <Footer />}
-      {!isAdminPath && <CharacterController />}
       <Toast />
-    </div>
+      </div>
+      {!isAdminPath && <CharacterController />}
+    </>
   );
 };
 

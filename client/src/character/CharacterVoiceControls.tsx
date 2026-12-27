@@ -25,11 +25,12 @@ export const CharacterVoiceControls: React.FC = () => {
               <button
                 type="button"
                 onClick={stopListening}
-                className="p-2 rounded-full bg-red-500/20 border border-red-500/50 text-red-400 hover:bg-red-500/30 transition-colors animate-pulse"
-                title="Stop listening"
-                aria-label="Stop listening"
+                className="p-2 rounded-full bg-yellow-400/25 border border-yellow-400 text-yellow-300 hover:bg-yellow-400/35 shadow-[0_0_12px_rgba(250,204,21,0.4)] transition-colors animate-pulse"
+                title="Microphone on — click to mute"
+                aria-label="Mute microphone"
+                aria-pressed={true}
               >
-                <MicOff className="w-4 h-4" />
+                <Mic className="w-4 h-4" />
               </button>
               <button
                 type="button"
@@ -45,11 +46,12 @@ export const CharacterVoiceControls: React.FC = () => {
             <button
               type="button"
               onClick={() => void startListening()}
-              className="p-2 rounded-full bg-white/5 border border-white/10 text-gray-300 hover:text-yellow-400 hover:border-yellow-400/50 transition-colors"
-              title="Speak with microphone"
-              aria-label="Start voice input"
+              className="p-2 rounded-full bg-white/5 border border-white/10 text-gray-400 hover:text-yellow-400 hover:border-yellow-400/50 transition-colors"
+              title="Microphone muted — click to speak"
+              aria-label="Unmute microphone and start speaking"
+              aria-pressed={false}
             >
-              <Mic className="w-4 h-4" />
+              <MicOff className="w-4 h-4" />
             </button>
           )}
         </>

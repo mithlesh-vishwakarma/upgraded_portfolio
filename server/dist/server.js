@@ -10,7 +10,20 @@ async function startServer() {
     // Validate security configuration BEFORE dynamically importing app modules
     // so missing/weak secrets fail fast without initializing routes, DB, or listeners.
     (0, security_1.validateSecurityEnv)();
-    const appModule = await import("./app.js");
+    let appModule;
+    try {
+        appModule = await import("./app.js");
+    }
+    catch (err) {
+        const code = err?.code;
+        const message = err instanceof Error ? err.message : "";
+        if (code === "ERR_MODULE_NOT_FOUND" || code === "MODULE_NOT_FOUND" || message.includes("app.js")) {
+            appModule = require("./app");
+        }
+        else {
+            throw err;
+        }
+    }
     // Handle NodeNext CJS/ESM default-export interop cleanly at runtime
     const app = (appModule.default.default ??
         appModule.default);
